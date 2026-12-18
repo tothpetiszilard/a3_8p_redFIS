@@ -99,7 +99,7 @@ static uint16_t VwTp_DecodeTimeoutTicks(uint8_t encoded)
         }
         else
         {
-            timeoutMs = (uint32_t)value / 10u; // 0.1 ms unit
+timeoutMs = ((uint32_t)value + 9u) / 10u; // 0.1 ms unit, round up before tick conversion
         }
         
     }
