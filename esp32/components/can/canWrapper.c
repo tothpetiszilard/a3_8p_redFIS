@@ -144,7 +144,7 @@ static bool IRAM_ATTR Can_RxDoneCb(twai_node_handle_t handle, const twai_rx_done
         .buffer = msg.data,
         .buffer_len = sizeof(msg.data),
     };
-    if (ESP_OK == twai_node_receive_from_isr(handle, &rx_frame))
+if ((ESP_OK == twai_node_receive_from_isr(handle, &rx_frame)) && (rx_frame.header.dlc > 0u))
     {
         if (!rx_frame.header.ide && !rx_frame.header.rtr && (NULL != canRxQueue))
         {
