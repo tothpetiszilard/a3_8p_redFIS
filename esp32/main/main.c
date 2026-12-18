@@ -19,17 +19,33 @@ void app_main()
     static uint64_t last10, last50, last100, last300;
     uint64_t sysTime;
     #endif
-    esp_sleep_wakeup_cause_t wakeup_reason;
+    uint32_t wakeupReason;
 
-    wakeup_reason = esp_sleep_get_wakeup_cause();
-    switch(wakeup_reason)
+    wakeupReason = esp_sleep_get_wakeup_causes();
+
+    if ( wakeupReason & BIT(ESP_SLEEP_WAKEUP_EXT0))
     {
-        case ESP_SLEEP_WAKEUP_EXT0 : printf("Wakeup caused by external signal using RTC_IO\n"); break;
-        case ESP_SLEEP_WAKEUP_EXT1 : printf("Wakeup caused by external signal using RTC_CNTL\n"); break;
-        case ESP_SLEEP_WAKEUP_TIMER : printf("Wakeup caused by timer\n"); break;
-        case ESP_SLEEP_WAKEUP_TOUCHPAD : printf("Wakeup caused by touchpad\n"); break;
-        case ESP_SLEEP_WAKEUP_ULP : printf("Wakeup caused by ULP program\n"); break;
-        default : printf("Wakeup was not caused by deep sleep: %d\n",wakeup_reason); break;
+        printf("Wakeup caused by external signal using RTC_IO\n");
+    }
+    else if ( wakeupReason & BIT(ESP_SLEEP_WAKEUP_EXT1))
+    {
+        printf("Wakeup caused by external signal using RTC_CNTL\n");
+    }
+    else if ( wakeupReason & BIT(ESP_SLEEP_WAKEUP_TIMER))
+    {
+        printf("Wakeup caused by timer\n");
+    }
+    else if ( wakeupReason & BIT(ESP_SLEEP_WAKEUP_TOUCHPAD))
+    {
+        printf("Wakeup caused by touchpad\n");
+    }
+    else if ( wakeupReason & BIT(ESP_SLEEP_WAKEUP_ULP))
+    {
+        printf("Wakeup caused by ULP program\n");
+    }
+    else 
+    {
+        printf("Wakeup was not caused by deep sleep: 0x%lx\n",wakeupReason);
     }
 
     Can_Init();

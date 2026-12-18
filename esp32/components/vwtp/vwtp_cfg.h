@@ -9,6 +9,12 @@
 #define VWTP_TXBUFFERSIZE        (256)
 #define VWTP_RXBUFFERSIZE        (256)
 
+#ifdef REDFIS_SINGLE_THREAD
+#define VWTP_TICK_PERIOD_MS      (10u)
+#else
+#define VWTP_TICK_PERIOD_MS      (5u)
+#endif
+
 #define VWTP_SENDMESSAGE(id,len,dataPtr)      (Can_Write(id,len,dataPtr))
 
 #define VWTP_TPPARAMS_MASK       (1u)
@@ -69,11 +75,17 @@ typedef struct
     uint8_t ackSeqCntRx; // last acknowledged rx seq cnt
     uint8_t rxBuffer[VWTP_RXBUFFERSIZE];
     uint8_t txBuffer[VWTP_TXBUFFERSIZE];
-    uint8_t txTimeout;
+    uint16_t txTimeout;
+    uint16_t txDelayTicks;
+    uint16_t peerIpsTicks;
+    uint8_t peerBlockSize;
+    uint8_t peerAckTimeout;
+    uint8_t txBlockCnt;
     uint8_t rxTimeout;
     uint16_t rxSize;
     uint16_t txSize;
     uint16_t txOffset;
+    uint16_t txAckOffset;
     VwTp_StatesType txState;
     VwTp_StatesType rxState;
     VwTp_TxTasks txFlags;
