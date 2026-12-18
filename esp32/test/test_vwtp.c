@@ -700,3 +700,158 @@ void test_VwTp_Receive_Break_Zero(void)
     }
 }
 
+void test_VwTp_HandleTx_RespectsPeerBlockSize(void)
+{
+    VwTp_ChannelType * chPtr = NULL;
+    uint8_t payload[20];
+    uint8_t pciFrame0 = 0x20u;
+    uint8_t pciFrame1 = 0x01u;
+    uint8_t pciFrame2 = 0x12u;
+    uint8_t ackBlock1[1] = { 0xB2u };
+    uint8_t ackFinal[1] = { 0xB3u };
+
+    for (uint8_t idx = 0u; idx < sizeof(payload); idx++)
+    {
+        payload[idx] = idx;
+    }
+
+    for (uint32_t i = 0; i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0])); i++)
+    {
+        chPtr = &vwtp_channels[i];
+        chPtr->txState = VWTP_IDLE;
+        chPtr->rxState = VWTP_IDLE;
+        chPtr->seqCntTx = 0u;
+        chPtr->ackSeqCntTx = 0u;
+        chPtr->txDelayTicks = 0u;
+        chPtr->peerIpsTicks = 0u;
+        chPtr->peerBlockSize = 2u;
+        TEST_ASSERT_EQUAL(VWTP_OK, VwTp_Send((uint8_t)i, payload, sizeof(payload)));
+
+        // Frame 0: intermediate (0x20), stays in VWTP_WAIT
+        Can_Write_ExpectAndReturn(chPtr->cfg.txId, 8u, &pciFrame0, CAN_OK);
+        VwTp_HandleTx(chPtr);
+        TEST_ASSERT_EQUAL(VWTP_WAIT, chPtr->txState);
+        TEST_ASSERT_EQUAL(7u, chPtr->txOffset);
+        TEST_ASSERT_EQUAL(1u, chPtr->seqCntTx);
+        TEST_ASSERT_EQUAL(1u, chPtr->txBlockCnt);
+
+        // Frame 1: reaches peerBlockSize=2 with more data remaining -> 0x01, waits for ACK
+        Can_Write_ExpectAndReturn(chPtr->cfg.txId, 8u, &pciFrame1, CAN_OK);
+        VwTp_HandleTx(chPtr);
+        TEST_ASSERT_EQUAL(VWTP_ACK, chPtr->txState);
+        TEST_ASSERT_EQUAL(7u, chPtr->txOffset);
+        TEST_ASSERT_EQUAL(1u, chPtr->seqCntTx);
+
+        // ACK for block 1 advances offset and resumes TX for remaining 6 bytes
+        VwTp_Receive(chPtr->cfg.rxId, sizeof(ackBlock1), ackBlock1);
+        TEST_ASSERT_EQUAL(VWTP_WAIT, chPtr->txState);
+        TEST_ASSERT_EQUAL(14u, chPtr->txOffset);
+        TEST_ASSERT_EQUAL(14u, chPtr->txAckOffset);
+        TEST_ASSERT_EQUAL(2u, chPtr->seqCntTx);
+        TEST_ASSERT_EQUAL(2u, chPtr->ackSeqCntTx);
+        TEST_ASSERT_EQUAL(0u, chPtr->txBlockCnt);
+
+        // Frame 2: final 6 bytes -> 0x12 (dlc=7), waits for ACK
+        Can_Write_ExpectAndReturn(chPtr->cfg.txId, 7u, &pciFrame2, CAN_OK);
+        VwTp_HandleTx(chPtr);
+        TEST_ASSERT_EQUAL(VWTP_ACK, chPtr->txState);
+
+        // Final ACK completes transfer
+        VwTp_Receive(chPtr->cfg.rxId, sizeof(ackFinal), ackFinal);
+        TEST_ASSERT_EQUAL(VWTP_FINISHED, chPtr->txState);
+        TEST_ASSERT_EQUAL(0u, chPtr->txSize);
+        TEST_ASSERT_EQUAL(0u, chPtr->txOffset);
+        TEST_ASSERT_EQUAL(0u, chPtr->txAckOffset);
+        TEST_ASSERT_EQUAL(3u, chPtr->seqCntTx);
+    }
+}
+
+void test_VwTp_HandleTx_BlockSizeOne_ExactMultipleOfSeven(void)
+{
+    VwTp_ChannelType * chPtr = NULL;
+    uint8_t payload[14] = { 0 };
+    uint8_t pciFrame0 = 0x00u;
+    uint8_t pciFrame1 = 0x11u;
+    uint8_t ack0[1] = { 0xB1u };
+    uint8_t ack1[1] = { 0xB2u };
+
+    for (uint32_t i = 0; i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0])); i++)
+    {
+        chPtr = &vwtp_channels[i];
+        chPtr->txState = VWTP_IDLE;
+        chPtr->rxState = VWTP_IDLE;
+        chPtr->seqCntTx = 0u;
+        chPtr->ackSeqCntTx = 0u;
+        chPtr->txDelayTicks = 0u;
+        chPtr->peerIpsTicks = 0u;
+        chPtr->peerBlockSize = 1u;
+        TEST_ASSERT_EQUAL(VWTP_OK, VwTp_Send((uint8_t)i, payload, sizeof(payload)));
+
+        Can_Write_ExpectAndReturn(chPtr->cfg.txId, 8u, &pciFrame0, CAN_OK);
+        VwTp_HandleTx(chPtr);
+        TEST_ASSERT_EQUAL(VWTP_ACK, chPtr->txState);
+
+        VwTp_Receive(chPtr->cfg.rxId, sizeof(ack0), ack0);
+        TEST_ASSERT_EQUAL(VWTP_WAIT, chPtr->txState);
+        TEST_ASSERT_EQUAL(7u, chPtr->txOffset);
+
+        Can_Write_ExpectAndReturn(chPtr->cfg.txId, 8u, &pciFrame1, CAN_OK);
+        VwTp_HandleTx(chPtr);
+        TEST_ASSERT_EQUAL(VWTP_ACK, chPtr->txState);
+
+        VwTp_Receive(chPtr->cfg.rxId, sizeof(ack1), ack1);
+        TEST_ASSERT_EQUAL(VWTP_FINISHED, chPtr->txState);
+        TEST_ASSERT_EQUAL(0u, chPtr->txSize);
+    }
+}
+
+void test_VwTp_HandleTxTimeout_RewindsToLastAckedBlock(void)
+{
+    VwTp_ChannelType * chPtr = NULL;
+    uint8_t payload[20] = { 0 };
+    uint8_t pciFrame0 = 0x20u;
+    uint8_t pciFrame1 = 0x01u;
+    uint8_t pciFrame2 = 0x12u;
+    uint8_t ackBlock1[1] = { 0xB2u };
+
+    for (uint32_t i = 0; i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0])); i++)
+    {
+        uint16_t maxTime = 0u;
+        chPtr = &vwtp_channels[i];
+        chPtr->txState = VWTP_IDLE;
+        chPtr->rxState = VWTP_IDLE;
+        chPtr->seqCntTx = 0u;
+        chPtr->ackSeqCntTx = 0u;
+        chPtr->txDelayTicks = 0u;
+        chPtr->peerIpsTicks = 0u;
+        chPtr->peerBlockSize = 2u;
+        chPtr->peerAckTimeout = chPtr->cfg.ackTimeout;
+        maxTime = VwTp_DecodeTimeoutTicks(chPtr->cfg.ackTimeout);
+        TEST_ASSERT_EQUAL(VWTP_OK, VwTp_Send((uint8_t)i, payload, sizeof(payload)));
+
+        Can_Write_ExpectAndReturn(chPtr->cfg.txId, 8u, &pciFrame0, CAN_OK);
+        VwTp_HandleTx(chPtr);
+        Can_Write_ExpectAndReturn(chPtr->cfg.txId, 8u, &pciFrame1, CAN_OK);
+        VwTp_HandleTx(chPtr);
+        VwTp_Receive(chPtr->cfg.rxId, sizeof(ackBlock1), ackBlock1);
+
+        // Send block 2 final frame and let ACK time out
+        Can_Write_ExpectAndReturn(chPtr->cfg.txId, 7u, &pciFrame2, CAN_OK);
+        VwTp_HandleTx(chPtr);
+        chPtr->txTimeout = maxTime;
+        VwTp_HandleTxTimeout(chPtr);
+
+        TEST_ASSERT_EQUAL(VWTP_WAIT, chPtr->txState);
+        TEST_ASSERT_EQUAL(14u, chPtr->txOffset);
+        TEST_ASSERT_EQUAL(2u, chPtr->seqCntTx);
+        TEST_ASSERT_EQUAL(0u, chPtr->txBlockCnt);
+
+        // Clean up channel state for any subsequent tests
+        chPtr->txSize = 0u;
+        chPtr->txOffset = 0u;
+        chPtr->txAckOffset = 0u;
+        chPtr->txState = VWTP_IDLE;
+    }
+}
+
+

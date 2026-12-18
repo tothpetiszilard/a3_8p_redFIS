@@ -80,10 +80,12 @@ typedef struct
     uint16_t peerIpsTicks;
     uint8_t peerBlockSize;
     uint8_t peerAckTimeout;
+    uint8_t txBlockCnt;
     uint8_t rxTimeout;
     uint16_t rxSize;
     uint16_t txSize;
     uint16_t txOffset;
+    uint16_t txAckOffset;
     VwTp_StatesType txState;
     VwTp_StatesType rxState;
     VwTp_TxTasks txFlags;
