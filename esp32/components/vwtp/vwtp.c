@@ -511,10 +511,20 @@ static void VwTp_HandleRx(VwTp_ChannelType * chPtr,uint8_t dlc,uint8_t * dataPtr
             }
             else
             {
-                // Receiver rejected or missed the frame: rewind and resend after T3
+                // Receiver rejected or missed the frame: rewind to the requested sequence and resend after T3
+                const uint8_t framesBack = (uint8_t)((chPtr->seqCntTx - ackSeq) & 0x0Fu);
+                const uint16_t rewindBytes = (uint16_t)framesBack * 7u;
+
                 chPtr->seqCntTx = ackSeq;
                 chPtr->ackSeqCntTx = ackSeq;
-                chPtr->txOffset = 0u;
+                if (rewindBytes <= chPtr->txOffset)
+                {
+                    chPtr->txOffset -= rewindBytes;
+                }
+                else
+                {
+                    chPtr->txOffset = 0u;
+                }
                 if (chPtr->peerIpsTicks > 0u)
                 {
                     VwTp_ArmTxDelay(chPtr);

@@ -513,6 +513,68 @@ void test_VwTp_Receive_ACK_SeqMismatch(void)
     }
 }
 
+void test_VwTp_Receive_ACK_SeqMismatch_PartialRewind(void)
+{
+    VwTp_ChannelType * chPtr= NULL;
+    uint8_t msgRx[1] = 
+    {
+        0xB2u
+    };
+    for (uint32_t i = 0;i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0]));i++ )
+    {
+        chPtr = &vwtp_channels[i];
+        chPtr->txState = VWTP_ACK;
+        chPtr->seqCntTx = 0x3u;
+        chPtr->txSize = 20;
+        chPtr->txOffset = 14;
+        chPtr->peerIpsTicks = 2u;
+        chPtr->txDelayTicks = 0u;
+        VwTp_Receive(chPtr->cfg.rxId,sizeof(msgRx),msgRx);
+        TEST_ASSERT_EQUAL(2u, chPtr->seqCntTx);
+        TEST_ASSERT_EQUAL(2u, chPtr->ackSeqCntTx);
+        TEST_ASSERT_EQUAL(20u, chPtr->txSize);
+        TEST_ASSERT_EQUAL(7u, chPtr->txOffset);
+        TEST_ASSERT_EQUAL(3u, chPtr->txDelayTicks);
+        TEST_ASSERT_EQUAL(VWTP_WAIT, chPtr->txState);
+    }
+}
+
+void test_VwTp_Receive_ACK_SeqMismatch_CurrentFrameAndWrap(void)
+{
+    VwTp_ChannelType * chPtr= NULL;
+    uint8_t msgRxSame[1] = { 0xB2u };
+    uint8_t msgRxWrap[1] = { 0xBFu };
+    for (uint32_t i = 0;i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0]));i++ )
+    {
+        chPtr = &vwtp_channels[i];
+        // Replaying the last sent frame keeps txOffset at that frame
+        chPtr->txState = VWTP_ACK;
+        chPtr->seqCntTx = 0x2u;
+        chPtr->txSize = 10;
+        chPtr->txOffset = 7;
+        chPtr->peerIpsTicks = 2u;
+        chPtr->txDelayTicks = 0u;
+        VwTp_Receive(chPtr->cfg.rxId,sizeof(msgRxSame),msgRxSame);
+        TEST_ASSERT_EQUAL(2u, chPtr->seqCntTx);
+        TEST_ASSERT_EQUAL(2u, chPtr->ackSeqCntTx);
+        TEST_ASSERT_EQUAL(7u, chPtr->txOffset);
+        TEST_ASSERT_EQUAL(VWTP_WAIT, chPtr->txState);
+
+        // Sequence wrap-around from 0x0 back to 0xF rewinds 1 frame (7 bytes)
+        chPtr->txState = VWTP_ACK;
+        chPtr->seqCntTx = 0x0u;
+        chPtr->txSize = 20;
+        chPtr->txOffset = 14;
+        chPtr->peerIpsTicks = 2u;
+        chPtr->txDelayTicks = 0u;
+        VwTp_Receive(chPtr->cfg.rxId,sizeof(msgRxWrap),msgRxWrap);
+        TEST_ASSERT_EQUAL(0xFu, chPtr->seqCntTx);
+        TEST_ASSERT_EQUAL(0xFu, chPtr->ackSeqCntTx);
+        TEST_ASSERT_EQUAL(7u, chPtr->txOffset);
+        TEST_ASSERT_EQUAL(VWTP_WAIT, chPtr->txState);
+    }
+}
+
 void test_VwTp_Receive_ACK_NotReady(void)
 {
     VwTp_ChannelType * chPtr= NULL;
