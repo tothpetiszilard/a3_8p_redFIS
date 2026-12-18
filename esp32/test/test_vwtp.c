@@ -132,25 +132,12 @@ void test_VwTp_HandleTxTimeout_Increment(void)
 void test_VwTp_HandleTxTimeout_ResendAck(void)
 {
     VwTp_ChannelType * chPtr= NULL;
-    uint8_t maxTime = 0;
+    uint16_t maxTime = 0;
     for (uint32_t i = 0;i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0]));i++ )
     {
         chPtr = &vwtp_channels[i];
-        if (0x80 == (chPtr->cfg.ackTimeout & 0xC0u))
-        {
-            // multiplier: 10 ms
-            maxTime = (chPtr->cfg.ackTimeout & 0x3Fu); // we are already in 10ms scale
-        }
-        else if (0x40 == (chPtr->cfg.ackTimeout & 0xC0u))
-        {
-            // multiplier: 1 ms
-            maxTime = (chPtr->cfg.ackTimeout & 0x3Fu)/10u; // we are in 10ms scale
-        }
-        else if (0xC0 == (chPtr->cfg.ackTimeout & 0xC0u))
-        {
-            // multiplier: 100 ms
-            maxTime = (chPtr->cfg.ackTimeout & 0x3Fu) * 10u; // we are in 10ms scale
-        }
+        chPtr->peerAckTimeout = chPtr->cfg.ackTimeout;
+        maxTime = VwTp_DecodeTimeoutTicks(chPtr->cfg.ackTimeout);
         chPtr->txState = VWTP_ACK;
         chPtr->txTimeout = maxTime;
         //chPtr->ackSeqCntTx = 0x9;
@@ -167,25 +154,12 @@ void test_VwTp_HandleTxTimeout_ResendAck(void)
 void test_VwTp_HandleTxTimeout_ResendData1(void)
 {
     VwTp_ChannelType * chPtr= NULL;
-    uint8_t maxTime = 0;
+    uint16_t maxTime = 0;
     for (uint32_t i = 0;i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0]));i++ )
     {
         chPtr = &vwtp_channels[i];
-        if (0x80 == (chPtr->cfg.ackTimeout & 0xC0u))
-        {
-            // multiplier: 10 ms
-            maxTime = (chPtr->cfg.ackTimeout & 0x3Fu); // we are already in 10ms scale
-        }
-        else if (0x40 == (chPtr->cfg.ackTimeout & 0xC0u))
-        {
-            // multiplier: 1 ms
-            maxTime = (chPtr->cfg.ackTimeout & 0x3Fu)/10u; // we are in 10ms scale
-        }
-        else if (0xC0 == (chPtr->cfg.ackTimeout & 0xC0u))
-        {
-            // multiplier: 100 ms
-            maxTime = (chPtr->cfg.ackTimeout & 0x3Fu) * 10u; // we are in 10ms scale
-        }
+        chPtr->peerAckTimeout = chPtr->cfg.ackTimeout;
+        maxTime = VwTp_DecodeTimeoutTicks(chPtr->cfg.ackTimeout);
         chPtr->txState = VWTP_ACK;
         chPtr->txTimeout = maxTime;
         chPtr->ackSeqCntTx = 0x9;
@@ -202,25 +176,12 @@ void test_VwTp_HandleTxTimeout_ResendData1(void)
 void test_VwTp_HandleTxTimeout_ResendData2(void)
 {
     VwTp_ChannelType * chPtr= NULL;
-    uint8_t maxTime = 0;
+    uint16_t maxTime = 0;
     for (uint32_t i = 0;i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0]));i++ )
     {
         chPtr = &vwtp_channels[i];
-        if (0x80 == (chPtr->cfg.ackTimeout & 0xC0u))
-        {
-            // multiplier: 10 ms
-            maxTime = (chPtr->cfg.ackTimeout & 0x3Fu); // we are already in 10ms scale
-        }
-        else if (0x40 == (chPtr->cfg.ackTimeout & 0xC0u))
-        {
-            // multiplier: 1 ms
-            maxTime = (chPtr->cfg.ackTimeout & 0x3Fu)/10u; // we are in 10ms scale
-        }
-        else if (0xC0 == (chPtr->cfg.ackTimeout & 0xC0u))
-        {
-            // multiplier: 100 ms
-            maxTime = (chPtr->cfg.ackTimeout & 0x3Fu) * 10u; // we are in 10ms scale
-        }
+        chPtr->peerAckTimeout = chPtr->cfg.ackTimeout;
+        maxTime = VwTp_DecodeTimeoutTicks(chPtr->cfg.ackTimeout);
         chPtr->txState = VWTP_ACK;
         chPtr->txTimeout = maxTime + 10;
         chPtr->ackSeqCntTx = 0x9;
@@ -389,8 +350,12 @@ void test_VwTp_Receive_A1(void)
     for (uint32_t i = 0;i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0]));i++ )
     {
         chPtr = &vwtp_channels[i];
+        chPtr->txState = VWTP_IDLE;
         VwTp_Receive(chPtr->cfg.rxId,sizeof(msgRx),msgRx);
         TEST_ASSERT_EQUAL(VWTP_FINISHED, chPtr->txState);
+        TEST_ASSERT_EQUAL(0x0Fu, chPtr->peerBlockSize);
+        TEST_ASSERT_EQUAL(0x8Au, chPtr->peerAckTimeout);
+        TEST_ASSERT_EQUAL(VwTp_DecodeTimeoutTicks(0x4Au), chPtr->peerIpsTicks);
     }
 }
 
@@ -511,13 +476,71 @@ void test_VwTp_Receive_ACK(void)
     {
         chPtr = &vwtp_channels[i];
         chPtr->txState = VWTP_ACK;
-        chPtr->seqCntRx = 0x3u;
+        chPtr->seqCntTx = 0x3u;
         chPtr->txSize = 7;
         VwTp_Receive(chPtr->cfg.rxId,sizeof(msgRx),msgRx);
         TEST_ASSERT_EQUAL(4u, chPtr->seqCntTx);
+        TEST_ASSERT_EQUAL(4u, chPtr->ackSeqCntTx);
         TEST_ASSERT_EQUAL(0u, chPtr->txSize);
         TEST_ASSERT_EQUAL(0u, chPtr->txOffset);
         TEST_ASSERT_EQUAL(VWTP_FINISHED, chPtr->txState);
+    }
+}
+
+void test_VwTp_Receive_ACK_SeqMismatch(void)
+{
+    VwTp_ChannelType * chPtr= NULL;
+    uint8_t msgRx[1] = 
+    {
+        0xB2u
+    };
+    for (uint32_t i = 0;i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0]));i++ )
+    {
+        chPtr = &vwtp_channels[i];
+        chPtr->txState = VWTP_ACK;
+        chPtr->seqCntTx = 0x3u;
+        chPtr->txSize = 10;
+        chPtr->txOffset = 7;
+        chPtr->peerIpsTicks = 2u;
+        chPtr->txDelayTicks = 0u;
+        VwTp_Receive(chPtr->cfg.rxId,sizeof(msgRx),msgRx);
+        TEST_ASSERT_EQUAL(2u, chPtr->seqCntTx);
+        TEST_ASSERT_EQUAL(2u, chPtr->ackSeqCntTx);
+        TEST_ASSERT_EQUAL(10u, chPtr->txSize);
+        TEST_ASSERT_EQUAL(0u, chPtr->txOffset);
+        TEST_ASSERT_EQUAL(3u, chPtr->txDelayTicks);
+        TEST_ASSERT_EQUAL(VWTP_WAIT, chPtr->txState);
+    }
+}
+
+void test_VwTp_Receive_ACK_NotReady(void)
+{
+    VwTp_ChannelType * chPtr= NULL;
+    uint8_t msgRx[1] = 
+    {
+        0x93u
+    };
+    const uint16_t expectedDelay = (uint16_t)((100u + VWTP_TICK_PERIOD_MS - 1u) / VWTP_TICK_PERIOD_MS);
+    for (uint32_t i = 0;i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0]));i++ )
+    {
+        chPtr = &vwtp_channels[i];
+        chPtr->txState = VWTP_ACK;
+        chPtr->seqCntTx = 0x3u;
+        chPtr->txSize = 10;
+        chPtr->txOffset = 7;
+        chPtr->txTimeout = 5u;
+        chPtr->txDelayTicks = 0u;
+        VwTp_Receive(chPtr->cfg.rxId,sizeof(msgRx),msgRx);
+        TEST_ASSERT_EQUAL(0u, chPtr->txTimeout);
+        TEST_ASSERT_EQUAL(expectedDelay, chPtr->txDelayTicks);
+        TEST_ASSERT_EQUAL(3u, chPtr->seqCntTx);
+        TEST_ASSERT_EQUAL(3u, chPtr->ackSeqCntTx);
+        TEST_ASSERT_EQUAL(10u, chPtr->txSize);
+        TEST_ASSERT_EQUAL(7u, chPtr->txOffset);
+        TEST_ASSERT_EQUAL(VWTP_WAIT, chPtr->txState);
+        // HandleTx must stay gated while txDelayTicks > 0
+        VwTp_HandleTx(chPtr);
+        TEST_ASSERT_EQUAL(VWTP_WAIT, chPtr->txState);
     }
 }
 
