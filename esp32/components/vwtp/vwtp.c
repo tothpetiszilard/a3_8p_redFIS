@@ -93,15 +93,7 @@ static uint16_t VwTp_DecodeTimeoutTicks(uint8_t encoded)
 
     if (0x00u == scale)
     {
-        if ((uint32_t)value < 10u)
-        {
-            timeoutMs = 1u; // Round-up values under 1ms
-        }
-        else
-        {
-timeoutMs = ((uint32_t)value + 9u) / 10u; // 0.1 ms unit, round up before tick conversion
-        }
-        
+        timeoutMs = ((uint32_t)value + 9u) / 10u; // 0.1 ms unit, round up before tick conversion
     }
     else if (0x40u == scale)
     {
