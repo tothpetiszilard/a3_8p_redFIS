@@ -237,6 +237,7 @@ void NavApp_Receive(uint8_t * dataPtr,uint16_t len)
             NavApp_HandleReqArea(&dataPtr[1]);
             break;
         }
+        /* fall through */
         case NAVAPP_CMD_WRITE:
         case NAVAPP_CMD_SHOW:
         case NAVAPP_CMD_CLEAR:
