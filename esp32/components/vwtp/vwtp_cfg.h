@@ -14,6 +14,7 @@
 #else
 #define VWTP_TICK_PERIOD_MS      (5u)
 #endif
+#define VWTP_MAX_TX_RETRIES      (5u)
 
 #define VWTP_SENDMESSAGE(id,len,dataPtr)      (Can_Write(id,len,dataPtr))
 
@@ -81,6 +82,7 @@ typedef struct
     uint8_t peerBlockSize;
     uint8_t peerAckTimeout;
     uint8_t txBlockCnt;
+    uint8_t txRetryCnt;
     uint8_t rxTimeout;
     uint16_t rxSize;
     uint16_t txSize;
