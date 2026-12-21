@@ -854,4 +854,118 @@ void test_VwTp_HandleTxTimeout_RewindsToLastAckedBlock(void)
     }
 }
 
+void test_VwTp_Connect_RollsBackRxIdOnCanWriteError(void)
+{
+    VwTp_ChannelType * chPtr = NULL;
+    for (uint32_t i = 0u; i < (sizeof(vwtp_channels) / sizeof(vwtp_channels[0])); i++)
+    {
+        if (VWTP_DIAG == vwtp_channels[i].cfg.mode)
+        {
+            chPtr = &vwtp_channels[i];
+            break;
+        }
+    }
+    TEST_ASSERT_NOT_NULL(chPtr);
+    chPtr->cfg.txId = 0x200u;
+    chPtr->cfg.rxId = 0u;
+    chPtr->txState = VWTP_CONNECT;
+
+    Can_Write_ExpectAndReturn(0x200u, 7u, NULL, CAN_ERR);
+    Can_Write_IgnoreArg_dataPtr();
+    TEST_ASSERT_EQUAL(VWTP_ERR, VwTp_Connect(0x01u));
+    TEST_ASSERT_EQUAL(0u, chPtr->cfg.rxId);
+}
+
+void test_VwTp_HandleTx_PrioritizesAckWhileWaitingForTxAck(void)
+{
+    VwTp_ChannelType * chPtr = &vwtp_channels[0];
+    uint8_t expectedAck = 0xB3u;
+
+    chPtr->txState = VWTP_ACK;
+    chPtr->rxState = VWTP_ACK;
+    chPtr->seqCntRx = 2u;
+    chPtr->txDelayTicks = 0u;
+    chPtr->peerIpsTicks = 0u;
+    chPtr->txFlags.ack = VWTP_TXTASK_ACK_READY;
+
+    Can_Write_ExpectAndReturn(chPtr->cfg.txId, 1u, &expectedAck, CAN_OK);
+    VwTp_HandleTx(chPtr);
+    TEST_ASSERT_EQUAL(0u, chPtr->txFlags.ack);
+    TEST_ASSERT_EQUAL(VWTP_FINISHED, chPtr->rxState);
+    TEST_ASSERT_EQUAL(VWTP_ACK, chPtr->txState);
+
+    chPtr->rxState = VWTP_IDLE;
+    chPtr->txState = VWTP_IDLE;
+}
+
+void test_VwTp_Receive_DuplicateFinalFrameReAcks(void)
+{
+    VwTp_ChannelType * chPtr = &vwtp_channels[0];
+    uint8_t dupFrame[4] = { 0x15u, 0xAAu, 0xBBu, 0xCCu };
+
+    chPtr->rxState = VWTP_ACK;
+    chPtr->seqCntRx = 5u;
+    chPtr->rxSize = 3u;
+    chPtr->txFlags.ack = 0u;
+
+    VwTp_Receive(chPtr->cfg.rxId, sizeof(dupFrame), dupFrame);
+    TEST_ASSERT_EQUAL(VWTP_TXTASK_ACK_READY, chPtr->txFlags.ack);
+    TEST_ASSERT_EQUAL(VWTP_ACK, chPtr->rxState);
+    TEST_ASSERT_EQUAL(3u, chPtr->rxSize);
+
+    chPtr->txFlags.ack = 0u;
+    chPtr->rxState = VWTP_IDLE;
+    chPtr->rxSize = 0u;
+}
+
+void test_VwTp_Receive_A1_ClampsZeroT3ToOneTick(void)
+{
+    VwTp_ChannelType * chPtr = &vwtp_channels[0];
+    uint8_t msgRx[6] = { 0xA1u, 0x0Fu, 0x8Au, 0xFFu, 0x00u, 0xFFu };
+
+    chPtr->txState = VWTP_IDLE;
+    chPtr->peerIpsTicks = 0u;
+    VwTp_Receive(chPtr->cfg.rxId, sizeof(msgRx), msgRx);
+    TEST_ASSERT_EQUAL(1u, chPtr->peerIpsTicks);
+    chPtr->txState = VWTP_IDLE;
+}
+
+void test_VwTp_Tick_DiagIdleArmsAndSendsKeepalive(void)
+{
+    VwTp_ChannelType * diagCh = NULL;
+    uint8_t expectedKeepalive = 0xA3u;
+
+    for (uint32_t i = 0u; i < (sizeof(vwtp_channels) / sizeof(vwtp_channels[0])); i++)
+    {
+        vwtp_channels[i].txState = VWTP_CONNECT;
+        vwtp_channels[i].rxState = VWTP_CONNECT;
+        vwtp_channels[i].txDelayTicks = 0u;
+        vwtp_channels[i].txFlags.ack = 0u;
+        vwtp_channels[i].txFlags.params = 0u;
+        vwtp_channels[i].txFlags.brk = 0u;
+        vwtp_channels[i].txFlags.keepalive = 0u;
+        if (VWTP_DIAG == vwtp_channels[i].cfg.mode)
+        {
+            diagCh = &vwtp_channels[i];
+        }
+    }
+    TEST_ASSERT_NOT_NULL(diagCh);
+    diagCh->cfg.txId = 0x740u;
+    diagCh->cfg.rxId = 0x300u;
+    diagCh->txState = VWTP_IDLE;
+    diagCh->rxState = VWTP_IDLE;
+    diagCh->peerIpsTicks = 0u;
+    diagCh->idleTicks = VWTP_KEEPALIVE_TICKS;
+
+    Can_Write_ExpectAndReturn(0x740u, 1u, &expectedKeepalive, CAN_OK);
+    VwTp_Tick(1u);
+    TEST_ASSERT_EQUAL(0u, diagCh->txFlags.keepalive);
+    TEST_ASSERT_EQUAL(0u, diagCh->idleTicks);
+
+    diagCh->cfg.txId = 0x200u;
+    diagCh->cfg.rxId = 0u;
+    diagCh->txState = VWTP_CONNECT;
+    diagCh->rxState = VWTP_CONNECT;
+}
+
 

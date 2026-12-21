@@ -3,101 +3,126 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-static TaskHandle_t taskHandle;
+#define DIAG_READ_RETRY_TICKS (100u) /* 100 * 10 ms = 1000 ms */
 
 typedef enum
 {
     DIAG_IDLE,
     DIAG_REQ,
-    DIAG_READ,
-    DIAG_READY
-}Diag_State;
+    DIAG_READ
+} Diag_State;
 
+static portMUX_TYPE diagMux = portMUX_INITIALIZER_UNLOCKED;
+static TaskHandle_t diagNotifyTaskHdl = NULL;
 static Diag_State state = DIAG_IDLE;
-static uint8_t actualDid = 0;
-static Diag_CallbackType *callback;
+static uint8_t actualDid = 0u;
+static uint16_t errCnt = 0u;
+static Diag_CallbackType *callback = NULL;
+
+void Diag_RegisterTask(void *taskHandle)
+{
+    __atomic_store_n(&diagNotifyTaskHdl, (TaskHandle_t)taskHandle, __ATOMIC_RELEASE);
+    Kwp_RegisterTask(taskHandle);
+}
 
 Diag_ReturnType Diag_ReqDid(uint8_t did)
 {
     Diag_ReturnType retVal = DIAG_ERR;
+    taskENTER_CRITICAL(&diagMux);
     if (DIAG_IDLE == state)
     {
-        vTaskSuspendAll(); // Critical section, interrupts enabled
         actualDid = did;
+        errCnt = 0u;
         state = DIAG_REQ;
         retVal = DIAG_OK;
-        xTaskResumeAll(); // End of critical section, interrupts enabled
+    }
+    taskEXIT_CRITICAL(&diagMux);
+
+    if (DIAG_OK == retVal)
+    {
+        TaskHandle_t taskHdl = __atomic_load_n(&diagNotifyTaskHdl, __ATOMIC_ACQUIRE);
+        if (NULL != taskHdl)
+        {
+            xTaskNotifyGive(taskHdl);
+        }
     }
     return retVal;
 }
 
-
-void Diag_Cyclic(void *pvParameters)
+void Diag_Step(uint8_t tickElapsed)
 {
-    static uint8_t errCnt = 0;
-    uint8_t didBuffer[4u*3u];
-    #ifndef REDFIS_SINGLE_THREAD
-    while(1)
-    #endif
+    uint8_t didBuffer[4u * 3u];
+    Diag_State currState;
+    uint8_t currDid;
+    Diag_CallbackType *currCb;
+
+    taskENTER_CRITICAL(&diagMux);
+    currState = state;
+    currDid = actualDid;
+    currCb = callback;
+    taskEXIT_CRITICAL(&diagMux);
+
+    switch (currState)
     {
-        #ifndef REDFIS_SINGLE_THREAD
-        vTaskDelay(50u / portTICK_PERIOD_MS);
-        #endif
-        switch(state)
-        {
-            case DIAG_IDLE:
+        case DIAG_IDLE:
             break;
-            case DIAG_REQ:
-            if (KWP_OK == Kwp_RequestData(actualDid))
+        case DIAG_REQ:
+            if (KWP_OK == Kwp_RequestData(currDid))
             {
+                taskENTER_CRITICAL(&diagMux);
+                errCnt = 0u;
                 state = DIAG_READ;
+                taskEXIT_CRITICAL(&diagMux);
             }
             break;
-            case DIAG_READ:
+        case DIAG_READ:
             if (KWP_OK == Kwp_GetDataFromECU(didBuffer))
             {
-                if (NULL != callback)
+                if (NULL != currCb)
                 {
-                    callback(didBuffer, actualDid);
+                    currCb(didBuffer, currDid);
                 }
+                taskENTER_CRITICAL(&diagMux);
+                errCnt = 0u;
                 state = DIAG_IDLE;
+                taskEXIT_CRITICAL(&diagMux);
             }
-            else 
+            else if (0u != tickElapsed)
             {
-                if (errCnt > 10)
+                taskENTER_CRITICAL(&diagMux);
+                if (errCnt >= DIAG_READ_RETRY_TICKS)
                 {
-                    errCnt = 0;
+                    errCnt = 0u;
                     state = DIAG_REQ; // re-request
                 }
-                else 
+                else
                 {
                     errCnt++;
                 }
+                taskEXIT_CRITICAL(&diagMux);
             }
             break;
-            default:
+        default:
             break;
-        }
-        #ifndef REDFIS_SINGLE_THREAD
-        vTaskDelay(50u / portTICK_PERIOD_MS);
-        #endif
     }
 }
 
+void Diag_Cyclic(void *pvParameters)
+{
+    (void)pvParameters;
+    Diag_Step(1u);
+}
 
 Diag_ReturnType Diag_Init(uint8_t ecuId, Diag_CallbackType *cb)
 {
     Diag_ReturnType retVal = DIAG_ERR;
-    #ifndef REDFIS_SINGLE_THREAD
-    vTaskDelay(210u / portTICK_PERIOD_MS);
-    #endif
     if (KWP_OK == Kwp_Init(ecuId))
     {
+        taskENTER_CRITICAL(&diagMux);
         state = DIAG_IDLE;
-        #ifndef REDFIS_SINGLE_THREAD
-        xTaskCreatePinnedToCore(Diag_Cyclic, "DiagCore", 2048u, NULL, 3, &taskHandle,1);
-        #endif
+        errCnt = 0u;
         callback = cb;
+        taskEXIT_CRITICAL(&diagMux);
         retVal = DIAG_OK;
     }
     return retVal;
@@ -106,13 +131,18 @@ Diag_ReturnType Diag_Init(uint8_t ecuId, Diag_CallbackType *cb)
 Diag_ReturnType Diag_DeInit(void)
 {
     Diag_ReturnType retVal = DIAG_ERR;
+    uint8_t canDeInit = 0u;
+    taskENTER_CRITICAL(&diagMux);
     if (DIAG_IDLE == state)
     {
-        #ifndef REDFIS_SINGLE_THREAD
-        vTaskDelete(taskHandle);
-        #endif
-        Kwp_DeInit();
         callback = NULL;
+        canDeInit = 1u;
+    }
+    taskEXIT_CRITICAL(&diagMux);
+
+    if (0u != canDeInit)
+    {
+        (void)Kwp_DeInit();
         retVal = DIAG_OK;
     }
     return retVal;

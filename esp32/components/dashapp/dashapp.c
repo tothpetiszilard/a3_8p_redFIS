@@ -5,21 +5,33 @@
 #include "freertos/task.h"
 #include "dashapp_cfg.h"
 
-#define DASHAPP_KEY_OFF (2)
-#define DASHAPP_KL15_ON (1)
+#define DASHAPP_KEY_OFF        (2)
+#define DASHAPP_KL15_ON        (1)
+#define DASHAPP_TICK_PERIOD_MS (10u)
+#define DASHAPP_INIT_DELAY_MS  (3600u)
+#define DASHAPP_INIT_TICKS     ((uint16_t)(DASHAPP_INIT_DELAY_MS / DASHAPP_TICK_PERIOD_MS))
+
+#ifdef TEST
+#define DASHAPP_LOCK()   do {} while (0)
+#define DASHAPP_UNLOCK() do {} while (0)
+#else
+static portMUX_TYPE dashAppMux = portMUX_INITIALIZER_UNLOCKED;
+#define DASHAPP_LOCK()   taskENTER_CRITICAL(&dashAppMux)
+#define DASHAPP_UNLOCK() taskEXIT_CRITICAL(&dashAppMux)
+#endif
 
 typedef enum
 {
-    DASHAPP_INIT=0,
-    DASHAPP_PWRSTATE=1,
-    DASHAPP_IDREQ=2,
-    DASHAPP_PAGEREQ=3,
-    DASHAPP_GETSTATUS=4,
-    DASHAPP_SEND2F=5,
-    DASHAPP_PREWRITE=6,
-    DASHAPP_SHOW=7,
-    DASHAPP_WRITE=8,
-    DASHAPP_READY=9,
+    DASHAPP_INIT = 0,
+    DASHAPP_PWRSTATE = 1,
+    DASHAPP_IDREQ = 2,
+    DASHAPP_PAGEREQ = 3,
+    DASHAPP_GETSTATUS = 4,
+    DASHAPP_SEND2F = 5,
+    DASHAPP_PREWRITE = 6,
+    DASHAPP_SHOW = 7,
+    DASHAPP_WRITE = 8,
+    DASHAPP_READY = 9,
     DASHAPP_CLEAR = 10,
     DASHAPP_WAIT,
     DASHAPP_SUSPEND,
@@ -28,9 +40,9 @@ typedef enum
 
 static uint8_t ignitionState = DASHAPP_KL15_ON;
 static DashApp_StateType appState = DASHAPP_INIT;
-static uint8_t waitForAck = 0;
-static uint8_t retryCnt = 0;
-static TaskHandle_t DashAppTaskHdl = NULL;
+static uint8_t waitForAck = 0u;
+static uint8_t retryCnt = 0u;
+static uint16_t initTimeout = 0u;
 static char DashApp_FixASCII(char c);
 
 static DashApp_ContentType dspContent;
@@ -43,7 +55,7 @@ static void DashApp_HandleReqStatus(uint8_t val);
 static void DashApp_SendPwrReport(void);
 static void DashApp_GetDashID(void);
 static void DashApp_ReqMfaPage(uint8_t pageId);
-static void DashApp_ReqArea(uint8_t startX,uint8_t startY,uint8_t endX, uint8_t endY, uint8_t response);
+static void DashApp_ReqArea(uint8_t startX, uint8_t startY, uint8_t endX, uint8_t endY, uint8_t response);
 static void DashApp_Write(void);
 static void DashApp_Send2FResp(void);
 static void DashApp_Show(void);
@@ -52,102 +64,114 @@ static void DashApp_Clear(void);
 
 void DashApp_Init(void)
 {
+    DASHAPP_LOCK();
     appState = DASHAPP_INIT;
-    waitForAck = 0;
-    retryCnt = 0;
-    #ifndef REDFIS_SINGLE_THREAD
-    vTaskDelay(100 / portTICK_PERIOD_MS);
-    xTaskCreatePinnedToCore(DashApp_Cyclic, "DashApp", 2560u, NULL, 4, &DashAppTaskHdl,1);
-    #endif
+    waitForAck = 0u;
+    retryCnt = 0u;
+    initTimeout = 0u;
+    DASHAPP_UNLOCK();
 }
 
 void DashApp_Cyclic(void *pvParameters)
 {
-    static uint8_t initTimeout = 0;
-    #ifndef REDFIS_SINGLE_THREAD
-    while(1u)
-    #endif
+    (void)pvParameters;
+    DashApp_StateType state;
+    uint8_t waiting;
+
+    DASHAPP_LOCK();
+    waiting = waitForAck;
+    state = appState;
+    DASHAPP_UNLOCK();
+
+    if (0u == waiting)
     {
-        if (0 == waitForAck)
+        if (0u != DASHAPP_GETIGNITION())
         {
-            if (0 != DASHAPP_GETIGNITION())
+            switch (state)
             {
-                switch(appState)
-                {
-                    case DASHAPP_INIT:
-                    if (initTimeout < 120u)
+                case DASHAPP_INIT:
+                    if (initTimeout < DASHAPP_INIT_TICKS)
                     {
                         initTimeout++;
                     }
-                    else 
+                    else
                     {
-                        initTimeout = 0;
-                        appState = DASHAPP_PWRSTATE;
+                        initTimeout = 0u;
+                        DASHAPP_LOCK();
+                        if (DASHAPP_INIT == appState)
+                        {
+                            appState = DASHAPP_PWRSTATE;
+                        }
+                        DASHAPP_UNLOCK();
                     }
                     break;
-                    case DASHAPP_PWRSTATE:
+                case DASHAPP_PWRSTATE:
                     DashApp_SendPwrReport();
                     break;
-                    case DASHAPP_IDREQ:
+                case DASHAPP_IDREQ:
                     DashApp_GetDashID();
                     break;
-                    case DASHAPP_PAGEREQ:
+                case DASHAPP_PAGEREQ:
                     DashApp_ReqMfaPage(0u);
                     break;
-                    case DASHAPP_GETSTATUS:
-                    DashApp_ReqArea(0u,27u,64u,48u,1u);
+                case DASHAPP_GETSTATUS:
+                    DashApp_ReqArea(0u, 27u, 64u, 48u, 1u);
                     break;
-                    case DASHAPP_SEND2F:
+                case DASHAPP_SEND2F:
                     DashApp_Send2FResp();
                     break;
-                    case DASHAPP_PREWRITE:
+                case DASHAPP_PREWRITE:
                     DashApp_InitDisplay();
                     break;
-                    case DASHAPP_WRITE:
+                case DASHAPP_WRITE:
                     DashApp_Write();
                     break;
-                    case DASHAPP_SHOW:
-                    DashApp_Show();// Show page 
+                case DASHAPP_SHOW:
+                    DashApp_Show(); // Show page
                     break;
-                    case DASHAPP_CLEAR:
-                    DashApp_Clear();// Delete page 
+                case DASHAPP_CLEAR:
+                    DashApp_Clear(); // Delete page
                     break;
-                    default:
+                default:
                     break;
-                }
-            }
-            else
-            {
-                if (DASHAPP_INIT != appState)
-                {
-                    DASHAPP_DISCONNECT();
-                    appState = DASHAPP_INIT;
-                    waitForAck = 0;
-                }
             }
         }
-        #ifndef REDFIS_SINGLE_THREAD
-        vTaskDelay(30 / portTICK_PERIOD_MS);
-        #endif
+        else
+        {
+            if (DASHAPP_INIT != state)
+            {
+                DASHAPP_DISCONNECT();
+                DASHAPP_LOCK();
+                appState = DASHAPP_INIT;
+                waitForAck = 0u;
+                initTimeout = 0u;
+                DASHAPP_UNLOCK();
+            }
+        }
     }
 }
 
 DashApp_ReturnType DashApp_GetStatus(void)
 {
     DashApp_ReturnType retVal = DASHAPP_ERR;
-    if (DASHAPP_READY == appState)
+    DashApp_StateType state;
+    DASHAPP_LOCK();
+    state = appState;
+    DASHAPP_UNLOCK();
+
+    if (DASHAPP_READY == state)
     {
         retVal = DASHAPP_OK;
     }
-    else if (DASHAPP_WRITE == appState)
+    else if (DASHAPP_WRITE == state)
     {
         retVal = DASHAPP_BUSY;
     }
-    else if (DASHAPP_SUSPEND == appState)
+    else if (DASHAPP_SUSPEND == state)
     {
         retVal = DASHAPP_PAUSE;
     }
-    else 
+    else
     {
         /* Return not ok */
     }
@@ -157,21 +181,20 @@ DashApp_ReturnType DashApp_GetStatus(void)
 DashApp_ReturnType DashApp_Enter(void)
 {
     DashApp_ReturnType retVal = DASHAPP_ERR;
+    DASHAPP_LOCK();
     if (DASHAPP_SUSPEND == appState)
     {
         appState = DASHAPP_GETSTATUS;
         retVal = DASHAPP_OK;
     }
-    else 
-    {
-        /* Return not ok */
-    }
+    DASHAPP_UNLOCK();
     return retVal;
 }
 
 DashApp_ReturnType DashApp_Exit(void)
 {
     DashApp_ReturnType retVal = DASHAPP_ERR;
+    DASHAPP_LOCK();
     if (DASHAPP_READY == appState)
     {
         appState = DASHAPP_CLEAR;
@@ -181,10 +204,7 @@ DashApp_ReturnType DashApp_Exit(void)
     {
         retVal = DASHAPP_BUSY;
     }
-    else 
-    {
-        /* Return not ok */
-    }
+    DASHAPP_UNLOCK();
     return retVal;
 }
 
@@ -192,29 +212,32 @@ DashApp_ReturnType DashApp_Print(const DashApp_ContentType * const content)
 {
     DashApp_ReturnType retVal = DASHAPP_ERR;
     uint8_t tmp;
-    if ((DASHAPP_READY == appState) && (NULL != content))
+    if ((NULL != content) && (content->len <= sizeof(dspContent.string)))
     {
-        vTaskSuspendAll(); // Critical section, interrupts enabled
-        dspContent.ft = content->ft;
-        dspContent.len = content->len;
-        dspContent.mode = content->mode;
-        dspContent.posX = content->posX;
-        dspContent.posY = content->posY;
-        for (tmp=0; tmp < dspContent.len; tmp++)
+        DASHAPP_LOCK();
+        if (DASHAPP_READY == appState)
         {
-            dspContent.string[tmp] = content->string[tmp];
+            dspContent.ft = content->ft;
+            dspContent.len = content->len;
+            dspContent.mode = content->mode;
+            dspContent.posX = content->posX;
+            dspContent.posY = content->posY;
+            for (tmp = 0u; tmp < dspContent.len; tmp++)
+            {
+                dspContent.string[tmp] = content->string[tmp];
+            }
+
+            if (dspContent.mode == DASHAPP_ADD)
+            {
+                appState = DASHAPP_WRITE;
+            }
+            else
+            {
+                appState = DASHAPP_PREWRITE;
+            }
+            retVal = DASHAPP_OK;
         }
-        
-        if (dspContent.mode == DASHAPP_ADD)
-        {
-            appState = DASHAPP_WRITE;
-        }
-        else 
-        {
-            appState = DASHAPP_PREWRITE;
-        }
-        retVal = DASHAPP_OK;
-        xTaskResumeAll(); // End of critical section, interrupts enabled
+        DASHAPP_UNLOCK();
     }
     return retVal;
 }
@@ -222,77 +245,93 @@ DashApp_ReturnType DashApp_Print(const DashApp_ContentType * const content)
 DashApp_ReturnType DashApp_ClearScreen(void)
 {
     DashApp_ReturnType retVal = DASHAPP_ERR;
+    DASHAPP_LOCK();
     if (DASHAPP_READY == appState)
     {
-        vTaskSuspendAll(); // Critical section, interrupts enabled
-        dspContent.len = 0;
+        dspContent.len = 0u;
         appState = DASHAPP_PREWRITE;
-        xTaskResumeAll(); // End of critical section, interrupts enabled
         retVal = DASHAPP_OK;
     }
+    DASHAPP_UNLOCK();
     return retVal;
 }
 
 void DashApp_TxConfirmation(uint8_t result)
 {
+    DASHAPP_LOCK();
     if (VWTP_OK == result)
     {
-        waitForAck = 0;
+        waitForAck = 0u;
     }
     else if (VWTP_ERR == result)
     {
         appState = DASHAPP_INIT;
+        waitForAck = 0u;
     }
-    else 
-    {
-        // Nothing to do
-    }
+    DASHAPP_UNLOCK();
 }
 
-void DashApp_Receive(uint8_t * dataPtr,uint16_t len)
+void DashApp_Receive(uint8_t * dataPtr, uint16_t len)
 {
-    switch(dataPtr[0])
+    if ((NULL == dataPtr) || (0u == len))
+    {
+        return;
+    }
+    switch (dataPtr[0])
     {
         case DASHAPP_CMD_PWRSTATE:
-        // request 0 from dash, response is 1
-        DashApp_HandlePwrState(dataPtr[1]);
-        break;
+            // request 0 from dash, response is 1
+            if (len >= 2u)
+            {
+                DashApp_HandlePwrState(dataPtr[1]);
+            }
+            break;
         case DASHAPP_CMD_ID:
-        // ID, response to 8
-        DashApp_HandleDashID(&dataPtr[1]);
-        break;
+            // ID, response to 8
+            DashApp_HandleDashID(&dataPtr[1]);
+            break;
         case DASHAPP_CMD_PAGERESP:
-        // response to 20
-        appState = DASHAPP_GETSTATUS;
-        break;
+            // response to 20
+            DASHAPP_LOCK();
+            appState = DASHAPP_GETSTATUS;
+            DASHAPP_UNLOCK();
+            break;
         case DASHAPP_CMD_2E_REQ:
-        // request from dash, 2F is the response
-        appState = DASHAPP_SEND2F;
-        break;
+            // request from dash, 2F is the response
+            DASHAPP_LOCK();
+            appState = DASHAPP_SEND2F;
+            DASHAPP_UNLOCK();
+            break;
         case DASHAPP_CMD_REQSTATUS:
-        DashApp_HandleReqStatus(dataPtr[1]);
-        // response to 52 (read?)
-        break;
+            if (len >= 2u)
+            {
+                DashApp_HandleReqStatus(dataPtr[1]);
+            }
+            break;
         case DASHAPP_CMD_ERR:
-        DASHAPP_DISCONNECT();
-        appState = DASHAPP_INIT;
-        waitForAck = 0;
-        break;
+            DASHAPP_DISCONNECT();
+            DASHAPP_LOCK();
+            appState = DASHAPP_INIT;
+            waitForAck = 0u;
+            DASHAPP_UNLOCK();
+            break;
         default:
-        break;
+            break;
     }
 }
 
 static void DashApp_InitDisplay(void)
 {
-    if (VWTP_OK == DASHAPP_SENDTP((uint8_t*)DashApp_DspInit,sizeof(DashApp_DspInit)))
+    if (VWTP_OK == DASHAPP_SENDTP((uint8_t *)DashApp_DspInit, sizeof(DashApp_DspInit)))
     {
+        DASHAPP_LOCK();
         waitForAck = 1u;
         appState = DASHAPP_SHOW;
+        DASHAPP_UNLOCK();
     }
 }
 
-static void DashApp_ReqArea(uint8_t startX,uint8_t startY,uint8_t endX, uint8_t endY, uint8_t response)
+static void DashApp_ReqArea(uint8_t startX, uint8_t startY, uint8_t endX, uint8_t endY, uint8_t response)
 {
     uint8_t msg[7];
     msg[0] = DASHAPP_CMD_REQAREA;
@@ -300,54 +339,52 @@ static void DashApp_ReqArea(uint8_t startX,uint8_t startY,uint8_t endX, uint8_t 
     msg[2] = 0x02u;
     if (0u != response)
     {
-        msg[2] |= 0x80u; //response required
+        msg[2] |= 0x80u; // response required
     }
     msg[3] = startX;
     msg[4] = startY;
     msg[5] = endX;
     msg[6] = endY;
-    if (VWTP_OK == DASHAPP_SENDTP(msg,sizeof(msg)))
+    if (VWTP_OK == DASHAPP_SENDTP(msg, sizeof(msg)))
     {
+        DASHAPP_LOCK();
         waitForAck = 1u;
         appState = DASHAPP_WAIT;
+        DASHAPP_UNLOCK();
     }
 }
 
 static void DashApp_SendPwrReport(void)
 {
     uint8_t msg[3];
+    uint8_t ign;
+    DASHAPP_LOCK();
+    ign = ignitionState;
+    DASHAPP_UNLOCK();
+
     msg[0] = DASHAPP_CMD_PWRREPORT;
-    msg[1] = ignitionState;
-    msg[2] = 0; // ??? 
-    if (VWTP_OK == DASHAPP_SENDTP(msg,sizeof(msg)))
+    msg[1] = ign;
+    msg[2] = 0u;
+    if (VWTP_OK == DASHAPP_SENDTP(msg, sizeof(msg)))
     {
+        DASHAPP_LOCK();
         waitForAck = 1u;
-        if (DASHAPP_KEY_OFF != ignitionState)
+        if (DASHAPP_KEY_OFF != ign)
         {
-            if (DASHAPP_SHUTDOWN == appState)
-            {
-                #ifndef REDFIS_SINGLE_THREAD
-                xTaskCreatePinnedToCore(DashApp_Cyclic, "DashApp", 2048, NULL, 5, &DashAppTaskHdl,1);
-                #endif
-            }
             appState = DASHAPP_IDREQ;
         }
-        else 
-        {
-            //appState = DASHAPP_SHUTDOWN;
-            //vTaskDelete(DashAppTaskHdl);
-            //DASHAPP_DISCONNECT();
-        }
-        
+        DASHAPP_UNLOCK();
     }
-    else 
+    else
     {
-        if(retryCnt > 3u)
+        if (retryCnt > 3u)
         {
+            DASHAPP_LOCK();
             appState = DASHAPP_INIT;
-            retryCnt = 0;
+            DASHAPP_UNLOCK();
+            retryCnt = 0u;
         }
-        else 
+        else
         {
             retryCnt++;
         }
@@ -358,13 +395,15 @@ static void DashApp_ReqMfaPage(uint8_t pageId)
 {
     uint8_t msg[4];
     msg[0] = DASHAPP_CMD_PAGEREQ;
-    msg[1] = 0x3B;
-    msg[2] = 0xA0;
+    msg[1] = 0x3Bu;
+    msg[2] = 0xA0u;
     msg[3] = pageId;
-    if (VWTP_OK == DASHAPP_SENDTP(msg,sizeof(msg)))
+    if (VWTP_OK == DASHAPP_SENDTP(msg, sizeof(msg)))
     {
+        DASHAPP_LOCK();
         waitForAck = 1u;
         appState = DASHAPP_WAIT;
+        DASHAPP_UNLOCK();
     }
 }
 
@@ -372,10 +411,12 @@ static void DashApp_GetDashID(void)
 {
     uint8_t msg[1];
     msg[0] = DASHAPP_CMD_IDREQ;
-    if (VWTP_OK == DASHAPP_SENDTP(msg,sizeof(msg)))
+    if (VWTP_OK == DASHAPP_SENDTP(msg, sizeof(msg)))
     {
+        DASHAPP_LOCK();
         waitForAck = 1u;
         appState = DASHAPP_WAIT;
+        DASHAPP_UNLOCK();
     }
 }
 
@@ -383,41 +424,56 @@ static void DashApp_Send2FResp(void)
 {
     uint8_t msg[1];
     msg[0] = DASHAPP_CMD_2F_RESP;
-    if (VWTP_OK == DASHAPP_SENDTP(msg,sizeof(msg)))
+    if (VWTP_OK == DASHAPP_SENDTP(msg, sizeof(msg)))
     {
+        DASHAPP_LOCK();
         waitForAck = 1u;
         appState = DASHAPP_GETSTATUS;
+        DASHAPP_UNLOCK();
     }
 }
 
 static void DashApp_Write(void)
 {
-    uint8_t msg[dspContent.len + 5];
-    uint8_t i = 0;
-    if (0u < dspContent.len)
+    uint8_t msg[sizeof(dspContent.string) + 5u];
+    uint8_t contentLen;
+    uint8_t i = 0u;
+
+    DASHAPP_LOCK();
+    contentLen = dspContent.len;
+    if (contentLen > sizeof(dspContent.string))
     {
-        vTaskSuspendAll(); // Critical section, interrupts enabled
+        contentLen = sizeof(dspContent.string);
+    }
+    if (0u < contentLen)
+    {
         msg[0] = DASHAPP_CMD_WRITE;
-        msg[1] = dspContent.len + 3; // string length + 3
-        msg[2] = (uint8_t)dspContent.ft; // params: font
+        msg[1] = (uint8_t)(contentLen + 3u); // string length + 3
+        msg[2] = (uint8_t)dspContent.ft;     // params: font
         msg[3] = dspContent.posX;
         msg[4] = dspContent.posY;
-        for(i=0;i< dspContent.len;i++)
+        for (i = 0u; i < contentLen; i++)
         {
-            msg[5+i] = DashApp_FixASCII(dspContent.string[i]);
+            msg[5u + i] = (uint8_t)DashApp_FixASCII(dspContent.string[i]);
         }
-        xTaskResumeAll(); // End of critical section, interrupts enabled
-        if (VWTP_OK == DASHAPP_SENDTP(msg,sizeof(msg)))
+    }
+    DASHAPP_UNLOCK();
+
+    if (0u < contentLen)
+    {
+        if (VWTP_OK == DASHAPP_SENDTP(msg, (uint16_t)(contentLen + 5u)))
         {
-            vTaskSuspendAll(); // Critical section, interrupts enabled
+            DASHAPP_LOCK();
             waitForAck = 1u;
             appState = DASHAPP_READY;
-            xTaskResumeAll(); // End of critical section, interrupts enabled
+            DASHAPP_UNLOCK();
         }
     }
     else
     {
+        DASHAPP_LOCK();
         appState = DASHAPP_READY;
+        DASHAPP_UNLOCK();
     }
 }
 
@@ -425,10 +481,12 @@ static void DashApp_Show(void)
 {
     uint8_t msg[1];
     msg[0] = DASHAPP_CMD_SHOW;
-    if (VWTP_OK == DASHAPP_SENDTP(msg,sizeof(msg)))
+    if (VWTP_OK == DASHAPP_SENDTP(msg, sizeof(msg)))
     {
+        DASHAPP_LOCK();
         waitForAck = 1u;
         appState = DASHAPP_READY;
+        DASHAPP_UNLOCK();
     }
 }
 
@@ -436,60 +494,73 @@ static void DashApp_Clear(void)
 {
     uint8_t msg[1];
     msg[0] = DASHAPP_CMD_CLEAR;
-    if (VWTP_OK == DASHAPP_SENDTP(msg,sizeof(msg)))
+    if (VWTP_OK == DASHAPP_SENDTP(msg, sizeof(msg)))
     {
+        DASHAPP_LOCK();
         waitForAck = 1u;
         appState = DASHAPP_SUSPEND;
+        DASHAPP_UNLOCK();
     }
 }
 
 static void DashApp_HandlePwrState(uint8_t val)
 {
+    DASHAPP_LOCK();
     ignitionState = val;
     appState = DASHAPP_PWRSTATE;
+    DASHAPP_UNLOCK();
 }
 
 static void DashApp_HandleReqStatus(uint8_t val)
 {
-    if (0xC0 == val)
+    if (0xC0u == val)
     {
         // Request rejected, parameter error
         DASHAPP_DISCONNECT();
+        DASHAPP_LOCK();
         appState = DASHAPP_INIT;
-        waitForAck = 0;
+        waitForAck = 0u;
+        DASHAPP_UNLOCK();
     }
-    else if (0x05 == val)
+    else if (0x05u == val)
     {
         // Request OK, pending, wait for 2E
+        DASHAPP_LOCK();
         appState = DASHAPP_WAIT;
+        DASHAPP_UNLOCK();
     }
-    else if ((0x04 == val) || (0x84 == val))
+    else if ((0x04u == val) || (0x84u == val))
     {
         // Request OK, busy, wait for 85
+        DASHAPP_LOCK();
         appState = DASHAPP_SUSPEND;
+        DASHAPP_UNLOCK();
     }
-    else if (0x85 == val)
+    else if (0x85u == val)
     {
         // Data transfer
+        DASHAPP_LOCK();
         appState = DASHAPP_PREWRITE;
+        DASHAPP_UNLOCK();
     }
     else
     {
-        // Unknown error
+        // Unknown status
     }
-
 }
 
 static void DashApp_HandleDashID(uint8_t * data)
 {
-    // TODO: Check part id?
+    (void)data;
+    DASHAPP_LOCK();
     appState = DASHAPP_PAGEREQ;
+    DASHAPP_UNLOCK();
 }
 
 static char DashApp_FixASCII(char c)
 {
     char retVal;
-    switch(c)
+    switch (c)
     {
         case 'a':
         case 'b':
@@ -507,14 +578,14 @@ static char DashApp_FixASCII(char c)
         case 'n':
         case 'o':
         case 'p':
-        retVal = (c-(char)96);
-        break;
+            retVal = (char)(c - (char)96);
+            break;
         case ' ':
-        retVal = (char)0x65;
-        break;
+            retVal = (char)0x65;
+            break;
         default:
-        retVal = c;
-        break;
+            retVal = c;
+            break;
     }
     return retVal;
 }

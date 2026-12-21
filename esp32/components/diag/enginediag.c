@@ -8,10 +8,12 @@
 
 typedef struct
 {
-    uint32_t timestamp;
+    TickType_t timestamp;
     uint8_t data[3u];
-}EngineDiag_ChannelType;
+    uint8_t valid;
+} EngineDiag_ChannelType;
 
+static portMUX_TYPE engineDiagMux = portMUX_INITIALIZER_UNLOCKED;
 static EngineDiag_ChannelType channels[ENGINEDIAG_CH_MAX];
 
 const uint8_t ChIdxToDid[ENGINEDIAG_CH_MAX] = 
@@ -62,25 +64,25 @@ Diag_ReturnType EngineDiag_Init(void)
 Diag_ReturnType EngineDiag_GetChData(const EngineDiag_ChannelIdType ch, uint8_t * dataPtr, uint32_t timeout)
 {
     Diag_ReturnType retVal = DIAG_ERR;
-    uint32_t sysTime = 0;
-    uint8_t i = 0;
-    if (ch < ENGINEDIAG_CH_MAX)
+    const TickType_t sysTime = xTaskGetTickCount();
+    const TickType_t maxAgeTicks = pdMS_TO_TICKS(timeout);
+    uint8_t i = 0u;
+    if ((ch < ENGINEDIAG_CH_MAX) && (NULL != dataPtr))
     {
-        sysTime = xTaskGetTickCount();
-        if ( channels[ch].timestamp > (sysTime - (timeout/ portTICK_PERIOD_MS)))
+        taskENTER_CRITICAL(&engineDiagMux);
+        if ((0u != channels[ch].valid) && ((TickType_t)(sysTime - channels[ch].timestamp) < maxAgeTicks))
         {
-            // Data is not too old
-            vTaskSuspendAll(); // Critical section, interrupts enabled
-            for (i=0; i<3u; i++)
+            for (i = 0u; i < 3u; i++)
             {
                 dataPtr[i] = channels[ch].data[i];
             }
             retVal = DIAG_OK;
-            xTaskResumeAll(); // End of critical section, interrupts enabled
         }
-        else 
+        taskEXIT_CRITICAL(&engineDiagMux);
+
+        if (DIAG_OK != retVal)
         {
-            //Data is too old or never received
+            // Data is too old or never received
             if (DIAG_OK == Diag_ReqDid(ChIdxToDid[ch]))
             {
                 retVal = DIAG_PENDING;
@@ -92,28 +94,24 @@ Diag_ReturnType EngineDiag_GetChData(const EngineDiag_ChannelIdType ch, uint8_t 
 
 static void EngineDiag_HandleDid(uint8_t * buffer, uint8_t actualDid)
 {
-    uint32_t timestamp = 0u;
-    uint8_t ch,offset,b; 
-    for (ch = 0;ch<ENGINEDIAG_CH_MAX;ch++)
+    const TickType_t timestamp = xTaskGetTickCount();
+    uint8_t ch, offset, b;
+    for (ch = 0u; ch < ENGINEDIAG_CH_MAX; ch++)
     {
-        // Search for a channel with this DID
         if (actualDid == ChIdxToDid[ch])
         {
-            // a channel found
-            for (offset=0; offset < 4u; offset++)
+            for (offset = 0u; offset < 4u; offset++)
             {
-                // Search for a matching MBW from all the 4 MWBs we received
                 if (offset == ChIdxToDidOffset[ch])
                 {
-                    timestamp = xTaskGetTickCount();
-                    vTaskSuspendAll(); // Critical section, interrupts enabled
-                    for (b=0; b < 3u; b++)
+                    taskENTER_CRITICAL(&engineDiagMux);
+                    for (b = 0u; b < 3u; b++)
                     {
-                        // Copy 3 bytes of data from buffer with offset
-                        channels[ch].data[b] = buffer[(offset * 3u)+b];
+                        channels[ch].data[b] = buffer[(offset * 3u) + b];
                     }
                     channels[ch].timestamp = timestamp;
-                    xTaskResumeAll(); // End of critical section, interrupts enabled
+                    channels[ch].valid = 1u;
+                    taskEXIT_CRITICAL(&engineDiagMux);
                 }
             }
         }

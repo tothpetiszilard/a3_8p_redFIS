@@ -13,10 +13,13 @@
 #define CAN_TX_GPIO          (GPIO_NUM_21)
 #define CAN_RX_GPIO          (GPIO_NUM_32)
 #define CAN_BITRATE          (500000u)
-#define CAN_TX_QUEUE_DEPTH   (10u)
-#define CAN_RX_QUEUE_DEPTH   (15u)
+#define CAN_TX_QUEUE_DEPTH   (16u) /* Fits a full 15-frame TP2.0 block + 1 control/ACK frame */
 #define CAN_TX_POOL_SIZE     (CAN_TX_QUEUE_DEPTH)
+#define CAN_RX_RING_SIZE     (32u) /* Power of two for lock-free SPSC masking */
+#define CAN_RX_RING_MASK     (CAN_RX_RING_SIZE - 1u)
+#define CAN_SW_FILTER_SLOTS  (4u)
 #define CAN_TX_TIMEOUT_MS    (5)
+#define CAN_INTR_PRIORITY    (2)   /* Deterministic medium-high IRQ priority on Core 1 */
 
 typedef struct {
     uint32_t id;
@@ -30,15 +33,42 @@ typedef struct {
 } Can_TxSlotType;
 
 static twai_node_handle_t nodeHdl = NULL;
-static QueueHandle_t canRxQueue = NULL;
-static QueueHandle_t canTxFreeQueue = NULL;
-static Can_TxSlotType canTxPool[CAN_TX_POOL_SIZE];
-#ifndef REDFIS_SINGLE_THREAD
-static TaskHandle_t CanTaskHdl = NULL;
-#endif
+static TaskHandle_t DRAM_ATTR canTaskHdl = NULL;
+
+/* Lock-free SPSC RX ring buffer (producer: Core 1 TWAI ISR, consumer: Core 1 CanTp task) */
+static Can_RxMsgType DRAM_ATTR canRxRing[CAN_RX_RING_SIZE];
+static uint32_t DRAM_ATTR canRxHead = 0u;
+static uint32_t DRAM_ATTR canRxTail = 0u;
+static uint32_t DRAM_ATTR canRxDropped = 0u;
+static uint8_t DRAM_ATTR canBusOffPending = 0u;
+static uint16_t DRAM_ATTR canSwFilterIds[CAN_SW_FILTER_SLOTS] = {0u};
+
+/* Static TX slot pool queue in DRAM */
+static StaticQueue_t DRAM_ATTR canTxFreeQueueStruct;
+static uint8_t DRAM_ATTR canTxFreeQueueStorage[CAN_TX_POOL_SIZE * sizeof(Can_TxSlotType *)];
+static QueueHandle_t DRAM_ATTR canTxFreeQueue = NULL;
+static Can_TxSlotType DRAM_ATTR canTxPool[CAN_TX_POOL_SIZE];
 
 static bool Can_RxDoneCb(twai_node_handle_t handle, const twai_rx_done_event_data_t *edata, void *user_ctx);
 static bool Can_TxDoneCb(twai_node_handle_t handle, const twai_tx_done_event_data_t *edata, void *user_ctx);
+static bool Can_StateChangeCb(twai_node_handle_t handle, const twai_state_change_event_data_t *edata, void *user_ctx);
+
+static inline bool IRAM_ATTR Can_IsRxIdWanted(uint32_t id)
+{
+    if ((CAN_STALK_RXID == id) || (CAN_IGNITION_RXID == id))
+    {
+        return true;
+    }
+    for (uint32_t i = 0u; i < CAN_SW_FILTER_SLOTS; i++)
+    {
+        const uint16_t allowed = __atomic_load_n(&canSwFilterIds[i], __ATOMIC_RELAXED);
+        if ((0u != allowed) && ((uint32_t)allowed == id))
+        {
+            return true;
+        }
+    }
+    return false;
+}
 
 static void Can_ResetTxPool(void)
 {
@@ -50,8 +80,28 @@ static void Can_ResetTxPool(void)
     }
 }
 
+void Can_SetDynamicRxId(uint8_t slot, uint16_t canId)
+{
+    if (slot < CAN_SW_FILTER_SLOTS)
+    {
+        __atomic_store_n(&canSwFilterIds[slot], canId, __ATOMIC_RELEASE);
+    }
+}
+
+void Can_NotifyTxPending(void)
+{
+    TaskHandle_t taskHdl = __atomic_load_n(&canTaskHdl, __ATOMIC_ACQUIRE);
+    if (NULL != taskHdl)
+    {
+        (void)xTaskNotify(taskHdl, CAN_EVT_TX_REQ, eSetBits);
+    }
+}
+
 void Can_Init(void)
 {
+    /* Must run on Core 1 so esp_intr_alloc binds the TWAI ISR to Core 1, keeping Core 0 free for BT/Wi-Fi */
+    configASSERT(1 == xPortGetCoreID());
+
     twai_onchip_node_config_t nodeCfg =
     {
         .io_cfg = {
@@ -68,7 +118,7 @@ void Can_Init(void)
         },
         .fail_retry_cnt = -1, /* Hardware retry limit: -1 for re-trans forever */
         .tx_queue_depth = CAN_TX_QUEUE_DEPTH,
-        .intr_priority = 0,
+        .intr_priority = CAN_INTR_PRIORITY,
         .flags = {
             .enable_self_test = false,
             .enable_loopback = false,
@@ -77,9 +127,17 @@ void Can_Init(void)
         }
     };
 
-    canRxQueue = xQueueCreate(CAN_RX_QUEUE_DEPTH, sizeof(Can_RxMsgType));
-    canTxFreeQueue = xQueueCreate(CAN_TX_POOL_SIZE, sizeof(Can_TxSlotType *));
-    configASSERT(NULL != canRxQueue);
+    __atomic_store_n(&canRxHead, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&canRxTail, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&canRxDropped, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&canBusOffPending, 0u, __ATOMIC_RELAXED);
+    __atomic_store_n(&canTaskHdl, xTaskGetCurrentTaskHandle(), __ATOMIC_RELEASE);
+
+    canTxFreeQueue = xQueueCreateStatic(
+        CAN_TX_POOL_SIZE,
+        sizeof(Can_TxSlotType *),
+        canTxFreeQueueStorage,
+        &canTxFreeQueueStruct);
     configASSERT(NULL != canTxFreeQueue);
     Can_ResetTxPool();
 
@@ -88,6 +146,7 @@ void Can_Init(void)
     {
         .on_rx_done = Can_RxDoneCb,
         .on_tx_done = Can_TxDoneCb,
+        .on_state_change = Can_StateChangeCb,
     };
     ESP_ERROR_CHECK(twai_node_register_event_callbacks(nodeHdl, &user_cbs, NULL));
 
@@ -110,9 +169,6 @@ void Can_Init(void)
     ESP_ERROR_CHECK(twai_node_config_mask_filter(nodeHdl, 0, &dual_config));
     ESP_ERROR_CHECK(twai_node_enable(nodeHdl));
 
-    #ifndef REDFIS_SINGLE_THREAD
-    xTaskCreatePinnedToCore(Can_Receive, "CanRx", 2048, NULL, 6, &CanTaskHdl, 1);
-    #endif
     #if (1 == CONFIG_BENCH_TEST_MODE)
     CAN_IGN_RXINDICATION(7u); // Ignition is always active on the test-bench
     #else
@@ -133,6 +189,23 @@ static bool IRAM_ATTR Can_TxDoneCb(twai_node_handle_t handle, const twai_tx_done
     return (pdTRUE == highTaskWoken);
 }
 
+static bool IRAM_ATTR Can_StateChangeCb(twai_node_handle_t handle, const twai_state_change_event_data_t *edata, void *user_ctx)
+{
+    (void)handle;
+    (void)user_ctx;
+    BaseType_t highTaskWoken = pdFALSE;
+    if ((NULL != edata) && (TWAI_ERROR_BUS_OFF == edata->new_sta))
+    {
+        __atomic_store_n(&canBusOffPending, 1u, __ATOMIC_RELEASE);
+        TaskHandle_t taskHdl = __atomic_load_n(&canTaskHdl, __ATOMIC_RELAXED);
+        if (NULL != taskHdl)
+        {
+            (void)xTaskNotifyFromISR(taskHdl, CAN_EVT_BUS_OFF, eSetBits, &highTaskWoken);
+        }
+    }
+    return (pdTRUE == highTaskWoken);
+}
+
 static bool IRAM_ATTR Can_RxDoneCb(twai_node_handle_t handle, const twai_rx_done_event_data_t *edata, void *user_ctx)
 {
     (void)edata;
@@ -144,55 +217,87 @@ static bool IRAM_ATTR Can_RxDoneCb(twai_node_handle_t handle, const twai_rx_done
         .buffer = msg.data,
         .buffer_len = sizeof(msg.data),
     };
-if ((ESP_OK == twai_node_receive_from_isr(handle, &rx_frame)) && (rx_frame.header.dlc > 0u))
+
+    if ((ESP_OK == twai_node_receive_from_isr(handle, &rx_frame)) && (rx_frame.header.dlc > 0u))
     {
-        if (!rx_frame.header.ide && !rx_frame.header.rtr && (NULL != canRxQueue))
+        if (!rx_frame.header.ide && !rx_frame.header.rtr && Can_IsRxIdWanted(rx_frame.header.id))
         {
-            msg.id = rx_frame.header.id;
-            msg.dlc = (rx_frame.header.dlc <= TWAI_FRAME_MAX_LEN) ? (uint8_t)rx_frame.header.dlc : TWAI_FRAME_MAX_LEN;
-            (void)xQueueSendFromISR(canRxQueue, &msg, &highTaskWoken);
+            const uint32_t head = canRxHead;
+            const uint32_t tail = __atomic_load_n(&canRxTail, __ATOMIC_ACQUIRE);
+            if ((head - tail) < CAN_RX_RING_SIZE)
+            {
+                msg.id = rx_frame.header.id;
+                msg.dlc = (rx_frame.header.dlc <= TWAI_FRAME_MAX_LEN) ? (uint8_t)rx_frame.header.dlc : TWAI_FRAME_MAX_LEN;
+                canRxRing[head & CAN_RX_RING_MASK] = msg;
+                __atomic_store_n(&canRxHead, head + 1u, __ATOMIC_RELEASE);
+
+                TaskHandle_t taskHdl = __atomic_load_n(&canTaskHdl, __ATOMIC_RELAXED);
+                if (NULL != taskHdl)
+                {
+                    (void)xTaskNotifyFromISR(taskHdl, CAN_EVT_RX, eSetBits, &highTaskWoken);
+                }
+            }
+            else
+            {
+                canRxDropped++;
+            }
         }
     }
     return (pdTRUE == highTaskWoken);
 }
 
-void Can_Receive(void *pvParameters)
+static void Can_TryBusOffRecovery(void)
 {
-    (void)pvParameters;
-    Can_RxMsgType msg;
-    #ifndef REDFIS_SINGLE_THREAD
-    while (1)
-    #endif
+    twai_node_status_t status = {0};
+    if ((NULL != nodeHdl) && (ESP_OK == twai_node_get_info(nodeHdl, &status, NULL)) && (TWAI_ERROR_BUS_OFF == status.state))
     {
-        #ifndef REDFIS_SINGLE_THREAD
-        if (pdTRUE == xQueueReceive(canRxQueue, &msg, portMAX_DELAY))
-        #else
-        if ((NULL != canRxQueue) && (pdTRUE == xQueueReceive(canRxQueue, &msg, 0u)))
-        #endif
+        (void)twai_node_recover(nodeHdl);
+    }
+}
+
+static bool Can_PopRx(Can_RxMsgType *outMsg)
+{
+    const uint32_t tail = canRxTail;
+    const uint32_t head = __atomic_load_n(&canRxHead, __ATOMIC_ACQUIRE);
+    if (tail == head)
+    {
+        return false;
+    }
+    *outMsg = canRxRing[tail & CAN_RX_RING_MASK];
+    __atomic_store_n(&canRxTail, tail + 1u, __ATOMIC_RELEASE);
+    return true;
+}
+
+void Can_ProcessEvents(void)
+{
+    Can_RxMsgType msg;
+
+    if (0u != __atomic_exchange_n(&canBusOffPending, 0u, __ATOMIC_ACQ_REL))
+    {
+        Can_TryBusOffRecovery();
+    }
+
+    while (Can_PopRx(&msg))
+    {
+        if (CAN_STALK_RXID == msg.id)
         {
-            if (CAN_STALK_RXID == msg.id)
-            {
-                CAN_STALK_RXINDICATION(msg.data[1u]);
-            }
-            else if (CAN_IGNITION_RXID == msg.id)
-            {
-                CAN_IGN_RXINDICATION(msg.data[0u]);
-            }
-            else
-            {
-                CANTP_RXINDICATION((uint16_t)msg.id, msg.dlc, msg.data);
-            }
+            CAN_STALK_RXINDICATION(msg.data[1u]);
+        }
+        else if (CAN_IGNITION_RXID == msg.id)
+        {
+            CAN_IGN_RXINDICATION(msg.data[0u]);
+        }
+        else
+        {
+            CANTP_RXINDICATION((uint16_t)msg.id, msg.dlc, msg.data);
         }
     }
 }
 
-static void Can_TryBusOffRecovery(void)
+void Can_Receive(void *pvParameters)
 {
-    twai_node_status_t status = {0};
-    if ((ESP_OK == twai_node_get_info(nodeHdl, &status, NULL)) && (TWAI_ERROR_BUS_OFF == status.state))
-    {
-        (void)twai_node_recover(nodeHdl);
-    }
+    (void)pvParameters;
+    Can_ProcessEvents();
 }
 
 Can_ReturnType Can_Write(uint16_t id, uint8_t len, uint8_t * dataPtr)
@@ -267,23 +372,12 @@ Can_ReturnType Can_Write(uint16_t id, uint8_t len, uint8_t * dataPtr)
 
 void Can_DeInit(void)
 {
+    __atomic_store_n(&canTaskHdl, NULL, __ATOMIC_RELEASE);
     if (NULL != nodeHdl)
     {
         (void)twai_node_disable(nodeHdl);
         (void)twai_node_delete(nodeHdl);
         nodeHdl = NULL;
-    }
-    #ifndef REDFIS_SINGLE_THREAD
-    if (NULL != CanTaskHdl)
-    {
-        vTaskDelete(CanTaskHdl);
-        CanTaskHdl = NULL;
-    }
-    #endif
-    if (NULL != canRxQueue)
-    {
-        vQueueDelete(canRxQueue);
-        canRxQueue = NULL;
     }
     if (NULL != canTxFreeQueue)
     {

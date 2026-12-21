@@ -6,10 +6,7 @@ static StalkButtons_Type events = STALKBUTTONS_NOEVENT;
 
 StalkButtons_Type StalkButtons_Get(void)
 {
-    StalkButtons_Type retVal = STALKBUTTONS_NOEVENT;
-    retVal = events;
-    events = STALKBUTTONS_NOEVENT;
-    return retVal;
+    return __atomic_exchange_n(&events, STALKBUTTONS_NOEVENT, __ATOMIC_ACQ_REL);
 }
 
 void StalkButtons_Receive(uint8_t buttons)
@@ -19,19 +16,19 @@ void StalkButtons_Receive(uint8_t buttons)
         if ((0 != (lastButtons & 0x20u)) && (0 == (buttons & 0x20u)))
         {
             // UP was pressed and now released
-            events |= STALKBUTTONS_UP;
+            (void)__atomic_fetch_or(&events, STALKBUTTONS_UP, __ATOMIC_RELEASE);
         }
         else if ((0 != (lastButtons & 0x10u)) && (0 == (buttons & 0x10u)))
         {
             // DOWN was pressed and now released
-            events |= STALKBUTTONS_DOWN;
+            (void)__atomic_fetch_or(&events, STALKBUTTONS_DOWN, __ATOMIC_RELEASE);
         }
         else if ((0 != (lastButtons & 0x40u)) && (0 == (buttons & 0x40u)))
         {
             // RESET/OK was pressed and now released
-            events |= STALKBUTTONS_RESET;
+            (void)__atomic_fetch_or(&events, STALKBUTTONS_RESET, __ATOMIC_RELEASE);
         }
-        else 
+        else
         {
             // Nothing interesting happened
         }
