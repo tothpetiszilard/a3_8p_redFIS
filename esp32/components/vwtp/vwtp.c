@@ -77,7 +77,7 @@ VwTp_ReturnType VwTp_Connect(uint8_t ecuId)
     VwTp_ChannelType * chPtr = NULL;
     VwTp_ReturnType retVal = VWTP_ERR;
     uint16_t txId = 0u;
-
+    uint8_t foundIdx = 0u;
     uint8_t canConnect = 0u;
 
     VWTP_LOCK();
@@ -91,6 +91,7 @@ VwTp_ReturnType VwTp_Connect(uint8_t ecuId)
                 /* Arm RX ID & ISR filter BEFORE transmitting so a fast 0xD0 reply cannot race */
                 chPtr->cfg.rxId = (uint16_t)(0x200u | ecuId);
                 txId = chPtr->cfg.txId;
+                foundIdx = i;
                 canConnect = 1u;
             }
             break;
@@ -100,7 +101,7 @@ VwTp_ReturnType VwTp_Connect(uint8_t ecuId)
 
     if (0u != canConnect)
     {
-        VWTP_UPDATE_RX_FILTER(i, (uint16_t)(0x200u | ecuId));
+        VWTP_UPDATE_RX_FILTER(foundIdx, (uint16_t)(0x200u | ecuId));
         msg[0] = ecuId;
         msg[1] = 0xC0u; // connect
         msg[2] = 0x00u; // rxId (lsb)
@@ -120,7 +121,7 @@ VwTp_ReturnType VwTp_Connect(uint8_t ecuId)
                 chPtr->cfg.rxId = 0u;
             }
             VWTP_UNLOCK();
-            VWTP_UPDATE_RX_FILTER(i, 0u);
+            VWTP_UPDATE_RX_FILTER(foundIdx, 0u);
         }
     }
     return retVal;
@@ -331,6 +332,7 @@ VwTp_ReturnType VwTp_Send(uint8_t chId, uint8_t * buffer, uint16_t len)
             chPtr->txBlockCnt = 0u;
             chPtr->txRetryCnt = 0u;
             chPtr->idleTicks = 0u;
+            chPtr->txFlags.keepalive = 0u; /* Keep-alive is substituted by data frame */
             for (i = 0; i < len; i++)
             {
                 chPtr->txBuffer[i] = buffer[i];
@@ -957,9 +959,13 @@ static void VwTp_sendTpParams(VwTp_ChannelType * const chPtr, uint8_t response)
 
         if (CAN_OK == VWTP_SENDMESSAGE(txId, sizeof(tpParams), tpParams))
         {
+            const uint8_t expectedParams = (uint8_t)(VWTP_TPPARAMS_REQUEST | response);
             VWTP_LOCK();
             VwTp_ArmTxDelay(chPtr);
-            chPtr->txFlags.params = 0u;
+            if (expectedParams == chPtr->txFlags.params)
+            {
+                chPtr->txFlags.params = 0u;
+            }
             chPtr->idleTicks = 0u;
             VWTP_UNLOCK();
         }

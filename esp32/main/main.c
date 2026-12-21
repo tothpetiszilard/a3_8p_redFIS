@@ -30,8 +30,8 @@
 static TaskHandle_t canTpTaskHdl = NULL;
 static TaskHandle_t diagTaskHdl = NULL;
 static TaskHandle_t appTaskHdl = NULL;
-static uint8_t shutdownRequested = 0u;
-static uint8_t diagParked = 0u;
+static volatile uint8_t shutdownRequested = 0u;
+static volatile uint8_t diagParked = 0u;
 
 static void Diag_Task(void *pvParameters)
 {
