@@ -1,56 +1,62 @@
 #include "sysStates.h"
-//#include "stdio.h"
 #include "esp_sleep.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-static uint8_t ignitionState_u8 = 0;
-static TaskHandle_t ShutdownHookHdl = NULL;
-static uint8_t shutdownStarted = 0;
+#define SS_SHUTDOWN_TIMEOUT_MS (30000u)
 
-static void ShutdownHook(void *pvParameters);
+static portMUX_TYPE sysStateMux = portMUX_INITIALIZER_UNLOCKED;
+static uint8_t ignitionState_u8 = 0u;
+static uint8_t shutdownArmed = 0u;
+static TickType_t shutdownStartTick = 0u;
 
 void SysStates_Receive(uint8_t data)
 {
-    ignitionState_u8 = (data & 0xFu);
-    if ((0 != (ignitionState_u8 & 6u)) && (0 !=shutdownStarted))
+    const uint8_t ign = (uint8_t)(data & 0x0Fu);
+    const TickType_t now = xTaskGetTickCount();
+
+    taskENTER_CRITICAL(&sysStateMux);
+    ignitionState_u8 = ign;
+    if (0u != (ign & 6u))
     {
-        vTaskDelete(ShutdownHookHdl);
-        //printf("Shutdown cancelled\n");
-        shutdownStarted = 0;
+        shutdownArmed = 0u;
     }
-    else if ((0 == (ignitionState_u8 & 6u)) && (0 == shutdownStarted))
+    else if (0u == shutdownArmed)
     {
-        xTaskCreatePinnedToCore(ShutdownHook, "ShutdownHook", 1024u, NULL, 6, &ShutdownHookHdl,1);
-        shutdownStarted = 1;
+        shutdownArmed = 1u;
+        shutdownStartTick = now;
     }
-    else 
-    {
-        // Shutdown hook is already started
-    }
+    taskEXIT_CRITICAL(&sysStateMux);
 }
 
-static void ShutdownHook(void *pvParameters)
+uint8_t SysStates_ShouldShutdown(void)
 {
-    //printf("Shutdown in 30 secs\n");
-    vTaskDelay(30000 / portTICK_PERIOD_MS);
-    //printf("Shutdown now\n");
-    esp_sleep_enable_ext1_wakeup(0x100000000UL,ESP_EXT1_WAKEUP_ALL_LOW); // PIN 32 is a wakeup source
-    vTaskDelay(100 / portTICK_PERIOD_MS);
+    uint8_t due = 0u;
+    const TickType_t now = xTaskGetTickCount();
+
+    taskENTER_CRITICAL(&sysStateMux);
+    if ((0u != shutdownArmed) && ((TickType_t)(now - shutdownStartTick) >= pdMS_TO_TICKS(SS_SHUTDOWN_TIMEOUT_MS)))
+    {
+        due = 1u;
+    }
+    taskEXIT_CRITICAL(&sysStateMux);
+
+    return due;
+}
+
+void SysStates_EnterDeepSleep(void)
+{
+    esp_sleep_enable_ext1_wakeup(0x100000000ULL, ESP_EXT1_WAKEUP_ALL_LOW); // PIN 32 is a wakeup source
+    vTaskDelay(pdMS_TO_TICKS(100u));
     esp_deep_sleep_start();
 }
 
 uint8_t SysStates_GetIgnition(void)
 {
-    uint8_t retVal_u8 = 0;
-    if (0 != (ignitionState_u8 & 6u))
-    {
-        retVal_u8 = 1;
-    }
-    else 
-    {
-        retVal_u8 = 0;
-    }
-    return retVal_u8;
+    uint8_t ign;
+    taskENTER_CRITICAL(&sysStateMux);
+    ign = ignitionState_u8;
+    taskEXIT_CRITICAL(&sysStateMux);
+    return (0u != (ign & 6u)) ? 1u : 0u;
 }
 

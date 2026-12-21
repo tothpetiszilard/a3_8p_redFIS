@@ -9,14 +9,24 @@
 #define VWTP_TXBUFFERSIZE        (256)
 #define VWTP_RXBUFFERSIZE        (256)
 
-#ifdef REDFIS_SINGLE_THREAD
-#define VWTP_TICK_PERIOD_MS      (10u)
-#else
-#define VWTP_TICK_PERIOD_MS      (5u)
-#endif
+#define VWTP_TICK_PERIOD_MS      (1u)
+#define VWTP_RX_TIMEOUT_MS       (100u)
+#define VWTP_RX_TIMEOUT_TICKS    ((uint16_t)((VWTP_RX_TIMEOUT_MS + VWTP_TICK_PERIOD_MS - 1u) / VWTP_TICK_PERIOD_MS))
+#define VWTP_KEEPALIVE_MS        (1000u)
+#define VWTP_KEEPALIVE_TICKS     ((uint16_t)((VWTP_KEEPALIVE_MS + VWTP_TICK_PERIOD_MS - 1u) / VWTP_TICK_PERIOD_MS))
+#define VWTP_BENCH_IGN_PERIOD_MS (100u)
+#define VWTP_BENCH_IGN_TICKS     ((uint16_t)((VWTP_BENCH_IGN_PERIOD_MS + VWTP_TICK_PERIOD_MS - 1u) / VWTP_TICK_PERIOD_MS))
 #define VWTP_MAX_TX_RETRIES      (5u)
 
 #define VWTP_SENDMESSAGE(id,len,dataPtr)      (Can_Write(id,len,dataPtr))
+
+#ifdef TEST
+#define VWTP_UPDATE_RX_FILTER(chId, rxId)     ((void)0)
+#define VWTP_NOTIFY_TX()                      ((void)0)
+#else
+#define VWTP_UPDATE_RX_FILTER(chId, rxId)     (Can_SetDynamicRxId((chId), (rxId)))
+#define VWTP_NOTIFY_TX()                      (Can_NotifyTxPending())
+#endif
 
 #define VWTP_TPPARAMS_MASK       (1u)
 #define VWTP_TPPARAMS_REQUEST    (2u)
@@ -48,9 +58,10 @@ typedef enum
 
 typedef struct
 {
-    uint8_t ack : 2; // 1 = ack, ready 2 = ack, not ready
-    uint8_t params :2; // 2 = req, 3 = resp
-    uint8_t brk :1;
+    uint8_t ack : 2;       // 1 = ack, ready; 2 = ack, not ready
+    uint8_t params : 2;    // 2 = req, 3 = resp
+    uint8_t brk : 1;
+    uint8_t keepalive : 1; // 1 = send 0xA3 channel test
 } VwTp_TxTasks;
 
 typedef struct 
@@ -83,7 +94,8 @@ typedef struct
     uint8_t peerAckTimeout;
     uint8_t txBlockCnt;
     uint8_t txRetryCnt;
-    uint8_t rxTimeout;
+    uint16_t rxTimeout;
+    uint16_t idleTicks;
     uint16_t rxSize;
     uint16_t txSize;
     uint16_t txOffset;
