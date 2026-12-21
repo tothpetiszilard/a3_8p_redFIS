@@ -27,7 +27,6 @@ static const DisPageType pages[1] =
 static void Dis_CreateStrings(DashApp_ContentType * out, const DashApp_ContentType * const row, uint8_t * data);
 static void HandleDisplay(const DisPageType * pagePtr);
 
-static StalkButtons_Type buttons = STALKBUTTONS_NOEVENT;
 static uint8_t actualPage = 0u;
 static uint8_t actualRow = 0u;
 static DashApp_ContentType dspBuffer;
@@ -61,7 +60,7 @@ void Dis_Init(void)
 void Dis_HandleInput(void)
 {
     const DashApp_ReturnType dashStatus = DashApp_GetStatus();
-    buttons = StalkButtons_Get();
+    StalkButtons_Type buttons = StalkButtons_Get();
 
     if (DASHAPP_ERR != dashStatus)
     {

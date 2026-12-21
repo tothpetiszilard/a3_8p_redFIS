@@ -9,6 +9,7 @@
 #define CAN_EVT_RX       (1UL << 0u)
 #define CAN_EVT_TX_REQ   (1UL << 1u)
 #define CAN_EVT_BUS_OFF  (1UL << 2u)
+#define CAN_EVT_SHUTDOWN (1UL << 3u)
 
 typedef uint8_t Can_ReturnType;
 

@@ -30,6 +30,8 @@
 static TaskHandle_t canTpTaskHdl = NULL;
 static TaskHandle_t diagTaskHdl = NULL;
 static TaskHandle_t appTaskHdl = NULL;
+static uint8_t shutdownRequested = 0u;
+static uint8_t diagParked = 0u;
 
 static void Diag_Task(void *pvParameters)
 {
@@ -40,11 +42,23 @@ static void Diag_Task(void *pvParameters)
 
     while (1)
     {
+        if (0u != __atomic_load_n(&shutdownRequested, __ATOMIC_ACQUIRE))
+        {
+            __atomic_store_n(&diagParked, 1u, __ATOMIC_RELEASE);
+            vTaskSuspend(NULL);
+        }
+
         const TickType_t now = xTaskGetTickCount();
         const TickType_t elapsed = now - lastTick;
         const TickType_t waitTicks = (elapsed >= tickPeriod) ? 0u : (tickPeriod - elapsed);
 
         (void)ulTaskNotifyTake(pdTRUE, waitTicks);
+
+        if (0u != __atomic_load_n(&shutdownRequested, __ATOMIC_ACQUIRE))
+        {
+            __atomic_store_n(&diagParked, 1u, __ATOMIC_RELEASE);
+            vTaskSuspend(NULL);
+        }
 
         const TickType_t after = xTaskGetTickCount();
         const TickType_t delta = after - lastTick;
@@ -91,13 +105,24 @@ static void App_Task(void *pvParameters)
             Dis_HandleInput();
         }
 
-        /* 100 ms slot: Deterministic ignition-off deep sleep monitor */
+        /* 100 ms slot: Deterministic ignition-off deep sleep handshake */
         if (0u == (slotCounter % 10u))
         {
             if (0u != SysStates_ShouldShutdown())
             {
-                Can_DeInit();
-                SysStates_EnterDeepSleep();
+                /* Quiesce Diag first so no task can be inside Can_Write() during Can_DeInit() */
+                __atomic_store_n(&shutdownRequested, 1u, __ATOMIC_RELEASE);
+                if (NULL != diagTaskHdl)
+                {
+                    xTaskNotifyGive(diagTaskHdl);
+                    while (0u == __atomic_load_n(&diagParked, __ATOMIC_ACQUIRE))
+                    {
+                        vTaskDelay(1u);
+                    }
+                }
+                /* Hand off final CAN teardown + deep sleep to CanTp (sole remaining active Core 1 task) */
+                (void)xTaskNotify(canTpTaskHdl, CAN_EVT_SHUTDOWN, eSetBits);
+                vTaskSuspend(NULL);
             }
         }
 
@@ -145,6 +170,13 @@ static void CanTp_Task(void *pvParameters)
         uint32_t events = 0u;
 
         (void)xTaskNotifyWait(0u, UINT32_MAX, &events, waitTicks);
+
+        if (0u != (events & CAN_EVT_SHUTDOWN))
+        {
+            /* Both Diag and App are suspended; safe to tear down TWAI on Core 1 and sleep */
+            Can_DeInit();
+            SysStates_EnterDeepSleep();
+        }
 
         Can_ProcessEvents();
 

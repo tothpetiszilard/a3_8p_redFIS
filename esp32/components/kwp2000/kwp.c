@@ -204,8 +204,8 @@ void Kwp_Step(uint8_t tickElapsed)
         return;
     }
     status = commandStatus;
-    stage = diagStage;
-    reqDid = dataId;
+    stage = diagStage; /* Not thread-safe */
+    reqDid = dataId; /* Not thread-safe */
     targetEcu = ecuId;
     taskEXIT_CRITICAL(&kwpMux);
 
@@ -314,6 +314,11 @@ void Kwp_Step(uint8_t tickElapsed)
                 {
                     commandStatus = KWP_IDLE;
                     delayTicks = KWP_RETRY_DELAY_TICKS;
+                }
+                else if (KWP_KEEPALIVE == diagStage)
+                {
+                    diagStage = KWP_READY;
+                    commandStatus = KWP_IDLE;
                 }
                 else
                 {

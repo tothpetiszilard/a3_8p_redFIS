@@ -46,7 +46,7 @@ uint8_t SysStates_ShouldShutdown(void)
 
 void SysStates_EnterDeepSleep(void)
 {
-    esp_sleep_enable_ext1_wakeup(0x100000000ULL, ESP_EXT1_WAKEUP_ALL_LOW); // PIN 32 is a wakeup source
+    esp_sleep_enable_ext1_wakeup_io(0x100000000ULL, ESP_EXT1_WAKEUP_ALL_LOW);// PIN 32 is a wakeup source
     vTaskDelay(pdMS_TO_TICKS(100u));
     esp_deep_sleep_start();
 }

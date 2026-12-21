@@ -78,51 +78,49 @@ VwTp_ReturnType VwTp_Connect(uint8_t ecuId)
     VwTp_ReturnType retVal = VWTP_ERR;
     uint16_t txId = 0u;
 
+    uint8_t canConnect = 0u;
+
+    VWTP_LOCK();
     for (i = 0; i < VWTP_CHANNEL_COUNT; i++)
     {
         if (0x200u == vwtp_channels[i].cfg.txId)
         {
             chPtr = &vwtp_channels[i];
+            if (chPtr->txState == VWTP_CONNECT)
+            {
+                /* Arm RX ID & ISR filter BEFORE transmitting so a fast 0xD0 reply cannot race */
+                chPtr->cfg.rxId = (uint16_t)(0x200u | ecuId);
+                txId = chPtr->cfg.txId;
+                canConnect = 1u;
+            }
             break;
         }
     }
-    if (NULL != chPtr)
-    {
-        uint8_t canConnect = 0u;
-        VWTP_LOCK();
-        if (chPtr->txState == VWTP_CONNECT)
-        {
-            /* Arm RX ID & ISR filter BEFORE transmitting so a fast 0xD0 reply cannot race */
-            chPtr->cfg.rxId = (uint16_t)(0x200u | ecuId);
-            txId = chPtr->cfg.txId;
-            canConnect = 1u;
-        }
-        VWTP_UNLOCK();
+    VWTP_UNLOCK();
 
-        if (0u != canConnect)
+    if (0u != canConnect)
+    {
+        VWTP_UPDATE_RX_FILTER(i, (uint16_t)(0x200u | ecuId));
+        msg[0] = ecuId;
+        msg[1] = 0xC0u; // connect
+        msg[2] = 0x00u; // rxId (lsb)
+        msg[3] = 0x10u; // invalid rxId (msb)
+        msg[4] = 0x00u; // txId (lsb)
+        msg[5] = 0x03u; // valid txId (msb) 0x300
+        msg[6] = 0x01u; // app = kwp2000
+        if (CAN_OK == VWTP_SENDMESSAGE(txId, sizeof(msg), msg))
         {
-            VWTP_UPDATE_RX_FILTER(i, (uint16_t)(0x200u | ecuId));
-            msg[0] = ecuId;
-            msg[1] = 0xC0u; // connect
-            msg[2] = 0x00u; // rxId (lsb)
-            msg[3] = 0x10u; // invalid rxId (msb)
-            msg[4] = 0x00u; // txId (lsb)
-            msg[5] = 0x03u; // valid txId (msb) 0x300
-            msg[6] = 0x01u; // app = kwp2000
-            if (CAN_OK == VWTP_SENDMESSAGE(txId, sizeof(msg), msg))
+            retVal = VWTP_OK;
+        }
+        else
+        {
+            VWTP_LOCK();
+            if (chPtr->txState == VWTP_CONNECT)
             {
-                retVal = VWTP_OK;
+                chPtr->cfg.rxId = 0u;
             }
-            else
-            {
-                VWTP_LOCK();
-                if (chPtr->txState == VWTP_CONNECT)
-                {
-                    chPtr->cfg.rxId = 0u;
-                }
-                VWTP_UNLOCK();
-                VWTP_UPDATE_RX_FILTER(i, 0u);
-            }
+            VWTP_UNLOCK();
+            VWTP_UPDATE_RX_FILTER(i, 0u);
         }
     }
     return retVal;
@@ -165,6 +163,14 @@ static void VwTp_ArmTxDelay(VwTp_ChannelType * const chPtr)
 
 static void VwTp_HandleTxTimeout(VwTp_ChannelType * const chPtr)
 {
+    uint8_t closeChannel = 0u;
+    #ifdef VWTP_DET
+    uint8_t logTimeout = 0u;
+    uint16_t logTxId = 0u;
+    uint8_t logSeq = 0u;
+    #endif
+
+    VWTP_LOCK();
     if (VWTP_ACK == chPtr->txState)
     {
         const uint16_t localAckTicks = VwTp_DecodeTimeoutTicks(chPtr->cfg.ackTimeout);
@@ -173,12 +179,11 @@ static void VwTp_HandleTxTimeout(VwTp_ChannelType * const chPtr)
 
         if (chPtr->txTimeout >= ackTicks)
         {
-            uint8_t closeChannel = 0u;
-            // timeout, resend (bounded by the retry budget so a lost ACK cannot loop forever)
             #ifdef VWTP_DET
-            ESP_LOGI("VWTP", "Timeout, resend: id: %x , seq: %x", chPtr->cfg.txId, chPtr->seqCntTx);
+            logTimeout = 1u;
+            logTxId = chPtr->cfg.txId;
+            logSeq = chPtr->seqCntTx;
             #endif
-            VWTP_LOCK();
             chPtr->txBlockCnt = 0u;
             if (chPtr->txSize > 0u)
             {
@@ -195,12 +200,6 @@ static void VwTp_HandleTxTimeout(VwTp_ChannelType * const chPtr)
             chPtr->txRetryCnt++;
             closeChannel = (chPtr->txRetryCnt > VWTP_MAX_TX_RETRIES) ? 1u : 0u;
             chPtr->txTimeout = 0u;
-            VWTP_UNLOCK();
-            if (0u != closeChannel)
-            {
-                // Peer stopped acknowledging: tear down the channel and notify the app
-                VwTp_sendClose(chPtr);
-            }
         }
         else
         {
@@ -212,6 +211,19 @@ static void VwTp_HandleTxTimeout(VwTp_ChannelType * const chPtr)
     {
         // Normal communication
         chPtr->txTimeout = 0u;
+    }
+    VWTP_UNLOCK();
+
+    #ifdef VWTP_DET
+    if (0u != logTimeout)
+    {
+        ESP_LOGI("VWTP", "Timeout, resend: id: %x , seq: %x", logTxId, logSeq);
+    }
+    #endif
+    if (0u != closeChannel)
+    {
+        // Peer stopped acknowledging: tear down the channel and notify the app
+        VwTp_sendClose(chPtr);
     }
 }
 
@@ -351,17 +363,26 @@ void VwTp_Receive(uint16_t canId, uint8_t dlc, uint8_t * dataPtr)
 {
     uint8_t i = 0;
     VwTp_ChannelType * chPtr = NULL;
+    uint8_t isDiagConnect = 0u;
+
+    VWTP_LOCK();
     for (i = 0; i < VWTP_CHANNEL_COUNT; i++)
     {
         if (canId == vwtp_channels[i].cfg.rxId)
         {
             chPtr = &vwtp_channels[i];
+            if ((chPtr->rxState == VWTP_CONNECT) && (chPtr->cfg.mode == VWTP_DIAG))
+            {
+                isDiagConnect = 1u;
+            }
             break;
         }
     }
+    VWTP_UNLOCK();
+
     if (NULL != chPtr)
     {
-        if ((chPtr->rxState == VWTP_CONNECT) && (chPtr->cfg.mode == VWTP_DIAG))
+        if (0u != isDiagConnect)
         {
             VwTp_HandleConnect(chPtr, dataPtr);
         }
@@ -374,16 +395,15 @@ void VwTp_Receive(uint16_t canId, uint8_t dlc, uint8_t * dataPtr)
 
 static void VwTp_HandleRxTimeout(VwTp_ChannelType * const chPtr)
 {
+    VWTP_LOCK();
     if (VWTP_WAIT == chPtr->rxState)
     {
         if (VWTP_RX_TIMEOUT_TICKS <= chPtr->rxTimeout)
         {
-            VWTP_LOCK();
             chPtr->txFlags.brk = 1u;
             chPtr->rxState = VWTP_IDLE;
             chPtr->seqCntRx = chPtr->ackSeqCntRx;
             chPtr->rxTimeout = 0u;
-            VWTP_UNLOCK();
         }
         else
         {
@@ -394,22 +414,33 @@ static void VwTp_HandleRxTimeout(VwTp_ChannelType * const chPtr)
     {
         chPtr->rxTimeout = 0u;
     }
+    VWTP_UNLOCK();
 }
 
 #if (0 != CONFIG_VWTP_NAV_ROUTING)
 static void VwTp_HandleRxPendingAck(VwTp_ChannelType * const chPtr)
 {
+    uint8_t isAckPending = 0u;
+    uint8_t (*appStatusFn)(void) = NULL;
+
+    VWTP_LOCK();
     if (VWTP_ACK == chPtr->rxState)
     {
-        // Check if app state changed
-        if (NULL != chPtr->cfg.appStatus)
+        isAckPending = 1u;
+        appStatusFn = chPtr->cfg.appStatus;
+    }
+    VWTP_UNLOCK();
+
+    if ((0u != isAckPending) && (NULL != appStatusFn))
+    {
+        if (VWTP_OK == appStatusFn())
         {
-            if (VWTP_OK == chPtr->cfg.appStatus())
+            VWTP_LOCK();
+            if (VWTP_ACK == chPtr->rxState)
             {
-                VWTP_LOCK();
                 chPtr->txFlags.ack = VWTP_TXTASK_ACK_READY;
-                VWTP_UNLOCK();
             }
+            VWTP_UNLOCK();
         }
     }
 }
@@ -478,7 +509,10 @@ static void VwTp_HandleConnect(VwTp_ChannelType * chPtr, uint8_t * dataPtr)
 static void VwTp_HandleRx(VwTp_ChannelType * chPtr, uint8_t dlc, uint8_t * dataPtr)
 {
     uint8_t i = 0;
+
+    VWTP_LOCK();
     chPtr->idleTicks = 0u;
+    VWTP_UNLOCK();
 
     if ((0xA3u == dataPtr[0]) || (0xA0u == dataPtr[0]))
     {
@@ -749,7 +783,14 @@ static void VwTp_HandleRx(VwTp_ChannelType * chPtr, uint8_t dlc, uint8_t * dataP
     else if (0xA8u == dataPtr[0])
     {
         // Connection was terminated
+        uint8_t shouldClose = 0u;
+        VWTP_LOCK();
         if (VWTP_CONNECT != chPtr->txState)
+        {
+            shouldClose = 1u;
+        }
+        VWTP_UNLOCK();
+        if (0u != shouldClose)
         {
             VwTp_sendClose(chPtr);
         }
@@ -760,13 +801,10 @@ static void VwTp_HandleRx(VwTp_ChannelType * chPtr, uint8_t dlc, uint8_t * dataP
         #ifdef VWTP_DET
         ESP_LOGI("VWTP", "Break");
         #endif
+        VWTP_LOCK();
         if ((VWTP_WAIT == chPtr->txState) || (VWTP_ACK == chPtr->txState))
         {
             // Resend
-            #ifdef VWTP_DET
-            ESP_LOGI("VWTP", "Resend");
-            #endif
-            VWTP_LOCK();
             chPtr->txTimeout = 0u;
             chPtr->txBlockCnt = 0u;
             if (chPtr->txSize > 0u)
@@ -781,8 +819,8 @@ static void VwTp_HandleRx(VwTp_ChannelType * chPtr, uint8_t dlc, uint8_t * dataP
                 chPtr->txAckOffset = 0u;
                 chPtr->txState = VWTP_IDLE;
             }
-            VWTP_UNLOCK();
         }
+        VWTP_UNLOCK();
     }
     else
     {
@@ -794,13 +832,20 @@ static void VwTp_HandleRx(VwTp_ChannelType * chPtr, uint8_t dlc, uint8_t * dataP
 static void VwTp_sendAck(VwTp_ChannelType * const chPtr)
 {
     uint8_t msg[1];
-    const uint8_t ackSeq = (uint8_t)((chPtr->seqCntRx + 1u) & 0x0Fu);
-    msg[0] = (uint8_t)(0xB0u | ackSeq); // ack, ready
-    if (CAN_OK == VWTP_SENDMESSAGE(chPtr->cfg.txId, sizeof(msg), msg))
+    uint16_t txId;
+    uint8_t rxSeq;
+
+    VWTP_LOCK();
+    txId = chPtr->cfg.txId;
+    rxSeq = chPtr->seqCntRx;
+    VWTP_UNLOCK();
+
+    msg[0] = (uint8_t)(0xB0u | ((rxSeq + 1u) & 0x0Fu)); // ack, ready
+    if (CAN_OK == VWTP_SENDMESSAGE(txId, sizeof(msg), msg))
     {
         VWTP_LOCK();
         VwTp_ArmTxDelay(chPtr);
-        chPtr->ackSeqCntRx = chPtr->seqCntRx;
+        chPtr->ackSeqCntRx = rxSeq;
         chPtr->txFlags.ack = 0u;
         chPtr->idleTicks = 0u;
         if (VWTP_ACK == chPtr->rxState)
@@ -816,9 +861,16 @@ static void VwTp_sendAck(VwTp_ChannelType * const chPtr)
 static void VwTp_sendAckNotReady(VwTp_ChannelType * const chPtr)
 {
     uint8_t msg[1];
-    const uint8_t ackSeq = (uint8_t)((chPtr->seqCntRx + 1u) & 0x0Fu);
-    msg[0] = (uint8_t)(0x90u | ackSeq); // ack, not ready
-    if (CAN_OK == VWTP_SENDMESSAGE(chPtr->cfg.txId, sizeof(msg), msg))
+    uint16_t txId;
+    uint8_t rxSeq;
+
+    VWTP_LOCK();
+    txId = chPtr->cfg.txId;
+    rxSeq = chPtr->seqCntRx;
+    VWTP_UNLOCK();
+
+    msg[0] = (uint8_t)(0x90u | ((rxSeq + 1u) & 0x0Fu)); // ack, not ready
+    if (CAN_OK == VWTP_SENDMESSAGE(txId, sizeof(msg), msg))
     {
         VWTP_LOCK();
         VwTp_ArmTxDelay(chPtr);
@@ -889,16 +941,21 @@ static void VwTp_sendClose(VwTp_ChannelType * const chPtr)
 static void VwTp_sendTpParams(VwTp_ChannelType * const chPtr, uint8_t response)
 {
     uint8_t tpParams[6];
+    uint16_t txId;
 
     if (response < 2u)
     {
+        VWTP_LOCK();
+        txId = chPtr->cfg.txId;
         tpParams[0u] = (uint8_t)(0xA0u | response); // params req/resp
         tpParams[1u] = chPtr->cfg.blockSize; // msg num before ack
         tpParams[2u] = chPtr->cfg.ackTimeout; // T1 timing
         tpParams[3u] = 0xFFu; // T2 unused
         tpParams[4u] = chPtr->cfg.ips; // T3 inter-frame spacing
         tpParams[5u] = 0xFFu; // T4 unused
-        if (CAN_OK == VWTP_SENDMESSAGE(chPtr->cfg.txId, sizeof(tpParams), tpParams))
+        VWTP_UNLOCK();
+
+        if (CAN_OK == VWTP_SENDMESSAGE(txId, sizeof(tpParams), tpParams))
         {
             VWTP_LOCK();
             VwTp_ArmTxDelay(chPtr);
@@ -911,10 +968,14 @@ static void VwTp_sendTpParams(VwTp_ChannelType * const chPtr, uint8_t response)
 
 static void VwTp_sendBreak(VwTp_ChannelType * const chPtr)
 {
-    uint8_t msg[1];
+    uint8_t msg[1] = {0xA4u}; // Break
+    uint16_t txId;
 
-    msg[0] = 0xA4u; // Break
-    if (CAN_OK == VWTP_SENDMESSAGE(chPtr->cfg.txId, sizeof(msg), msg))
+    VWTP_LOCK();
+    txId = chPtr->cfg.txId;
+    VWTP_UNLOCK();
+
+    if (CAN_OK == VWTP_SENDMESSAGE(txId, sizeof(msg), msg))
     {
         VWTP_LOCK();
         VwTp_ArmTxDelay(chPtr);
@@ -927,7 +988,13 @@ static void VwTp_sendBreak(VwTp_ChannelType * const chPtr)
 static void VwTp_sendKeepalive(VwTp_ChannelType * const chPtr)
 {
     uint8_t msg[1] = {0xA3u}; // Channel test (keepalive)
-    if (CAN_OK == VWTP_SENDMESSAGE(chPtr->cfg.txId, sizeof(msg), msg))
+    uint16_t txId;
+
+    VWTP_LOCK();
+    txId = chPtr->cfg.txId;
+    VWTP_UNLOCK();
+
+    if (CAN_OK == VWTP_SENDMESSAGE(txId, sizeof(msg), msg))
     {
         VWTP_LOCK();
         VwTp_ArmTxDelay(chPtr);
@@ -940,24 +1007,44 @@ static void VwTp_sendKeepalive(VwTp_ChannelType * const chPtr)
 static uint8_t VwTp_HandleCallbacks(VwTp_ChannelType * const chPtr)
 {
     uint8_t fired = 0u;
+    uint8_t doRxCb = 0u;
+    uint8_t doTxCb = 0u;
+    uint16_t rxLen = 0u;
 
-    if (chPtr->rxState == VWTP_FINISHED)
+    VWTP_LOCK();
+    if (VWTP_FINISHED == chPtr->rxState)
+    {
+        doRxCb = 1u;
+        rxLen = chPtr->rxSize;
+    }
+    VWTP_UNLOCK();
+
+    if (0u != doRxCb)
     {
         if (NULL != chPtr->cfg.rxIndication)
         {
-            chPtr->cfg.rxIndication(chPtr->rxBuffer, chPtr->rxSize);
+            chPtr->cfg.rxIndication(chPtr->rxBuffer, rxLen);
         }
         VWTP_LOCK();
-        chPtr->rxSize = 0u;
-        chPtr->rxState = VWTP_IDLE;
+        if (VWTP_FINISHED == chPtr->rxState)
+        {
+            chPtr->rxSize = 0u;
+            chPtr->rxState = VWTP_IDLE;
+        }
         VWTP_UNLOCK();
         fired = 1u;
     }
-    if (chPtr->txState == VWTP_FINISHED)
+
+    VWTP_LOCK();
+    if (VWTP_FINISHED == chPtr->txState)
     {
-        VWTP_LOCK();
         chPtr->txState = VWTP_IDLE;
-        VWTP_UNLOCK();
+        doTxCb = 1u;
+    }
+    VWTP_UNLOCK();
+
+    if (0u != doTxCb)
+    {
         if (NULL != chPtr->cfg.txConfirmation)
         {
             chPtr->cfg.txConfirmation(VWTP_OK);
@@ -970,19 +1057,69 @@ static uint8_t VwTp_HandleCallbacks(VwTp_ChannelType * const chPtr)
 static void VwTp_HandleTx(VwTp_ChannelType * const chPtr)
 {
     uint16_t tmp;
-    uint8_t dlc;
+    uint8_t dlc = 0u;
     uint8_t msg[8];
+    uint16_t txId = 0u;
+    VwTp_StatesType txState;
+    VwTp_TxTasks txFlags;
+    uint16_t delayTicks;
+    uint8_t isFinalOrSingle = 0u;
+    uint8_t requestAck = 0u;
 
-    if (chPtr->txDelayTicks > 0u)
+    VWTP_LOCK();
+    delayTicks = chPtr->txDelayTicks;
+    txFlags = chPtr->txFlags;
+    txState = chPtr->txState;
+    txId = chPtr->cfg.txId;
+    if ((0u == delayTicks) && (0u == txFlags.ack) && (0u == txFlags.brk) && (0u == txFlags.params) && (VWTP_WAIT == txState))
+    {
+        if ((chPtr->txSize < 8u) || (((chPtr->txSize) - (chPtr->txOffset)) < 8u))
+        {
+            isFinalOrSingle = 1u;
+            dlc = (uint8_t)(((chPtr->txSize) - (chPtr->txOffset)) + 1u);
+            if (dlc != 1u)
+            {
+                msg[0] = (uint8_t)(0x10u | chPtr->seqCntTx); // single frame or last frame
+                for (tmp = 0; tmp < (dlc - 1u); tmp++)
+                {
+                    msg[tmp + 1u] = chPtr->txBuffer[tmp + (chPtr->txOffset)];
+                }
+            }
+            else
+            {
+                msg[0] = 0xA3u; // alive check
+            }
+        }
+        else
+        {
+            uint8_t blockSize = chPtr->peerBlockSize;
+            if ((blockSize < 1u) || (blockSize > 15u))
+            {
+                blockSize = ((chPtr->cfg.blockSize >= 1u) && (chPtr->cfg.blockSize <= 15u))
+                                ? chPtr->cfg.blockSize
+                                : 0x0Fu;
+            }
+            requestAck = ((uint8_t)(chPtr->txBlockCnt + 1u) >= blockSize) ? 1u : 0u;
+            dlc = 8u;
+            msg[0] = (0u != requestAck) ? (uint8_t)(0x00u | chPtr->seqCntTx) : (uint8_t)(0x20u | chPtr->seqCntTx);
+            for (tmp = 0; tmp < 7u; tmp++)
+            {
+                msg[tmp + 1u] = chPtr->txBuffer[tmp + (chPtr->txOffset)];
+            }
+        }
+    }
+    VWTP_UNLOCK();
+
+    if (delayTicks > 0u)
     {
         return;
     }
 
     /* Prioritize RX flow-control/channel-control responses so peer ACKs and keepalives never deadlock */
-    if (0u != chPtr->txFlags.ack)
+    if (0u != txFlags.ack)
     {
         #if (0 != CONFIG_VWTP_NAV_ROUTING)
-        if (VWTP_TXTASK_ACK_READY == chPtr->txFlags.ack)
+        if (VWTP_TXTASK_ACK_READY == txFlags.ack)
         {
         #endif //CONFIG_VWTP_NAV_ROUTING
             VwTp_sendAck(chPtr);
@@ -995,75 +1132,32 @@ static void VwTp_HandleTx(VwTp_ChannelType * const chPtr)
         #endif //CONFIG_VWTP_NAV_ROUTING
         return;
     }
-    if (0u != chPtr->txFlags.brk)
+    if (0u != txFlags.brk)
     {
         VwTp_sendBreak(chPtr);
         return;
     }
-    if (0u != chPtr->txFlags.params)
+    if (0u != txFlags.params)
     {
-        VwTp_sendTpParams(chPtr, (uint8_t)(chPtr->txFlags.params & VWTP_TPPARAMS_MASK));
+        VwTp_sendTpParams(chPtr, (uint8_t)(txFlags.params & VWTP_TPPARAMS_MASK));
         return;
     }
 
-    if (VWTP_WAIT == chPtr->txState)
+    if ((VWTP_WAIT == txState) && (dlc > 0u))
     {
-        if ((chPtr->txSize < 8u) || (((chPtr->txSize) - (chPtr->txOffset)) < 8u))
+        if (CAN_OK == VWTP_SENDMESSAGE(txId, dlc, msg))
         {
-            dlc = (uint8_t)(((chPtr->txSize) - (chPtr->txOffset)) + 1u);
-            if (dlc != 1u)
+            VWTP_LOCK();
+            /* Guard against a concurrent VwTp_Disconnect() having closed the channel mid-TX */
+            if (VWTP_WAIT == chPtr->txState)
             {
-                msg[0] = (uint8_t)(0x10u | chPtr->seqCntTx); // single frame or last frame
-                for (tmp = 0; tmp < (dlc - 1u); tmp++)
-                {
-                    msg[tmp + 1u] = chPtr->txBuffer[tmp + (chPtr->txOffset)];
-                }
-                if (CAN_OK == VWTP_SENDMESSAGE(chPtr->cfg.txId, dlc, msg))
-                {
-                    VWTP_LOCK();
-                    VwTp_ArmTxDelay(chPtr);
-                    chPtr->txState = VWTP_ACK;
-                    chPtr->idleTicks = 0u;
-                    VWTP_UNLOCK();
-                }
-            }
-            else
-            {
-                msg[0] = 0xA3u; // alive check
-                if (CAN_OK == VWTP_SENDMESSAGE(chPtr->cfg.txId, dlc, msg))
-                {
-                    VWTP_LOCK();
-                    VwTp_ArmTxDelay(chPtr);
-                    chPtr->txState = VWTP_FINISHED;
-                    chPtr->idleTicks = 0u;
-                    VWTP_UNLOCK();
-                }
-            }
-        }
-        else
-        {
-            uint8_t blockSize = chPtr->peerBlockSize;
-            uint8_t requestAck = 0u;
-            if ((blockSize < 1u) || (blockSize > 15u))
-            {
-                blockSize = ((chPtr->cfg.blockSize >= 1u) && (chPtr->cfg.blockSize <= 15u))
-                                ? chPtr->cfg.blockSize
-                                : 0x0Fu;
-            }
-            requestAck = ((uint8_t)(chPtr->txBlockCnt + 1u) >= blockSize) ? 1u : 0u;
-
-            dlc = 8u;
-            msg[0] = (0u != requestAck) ? (uint8_t)(0x00u | chPtr->seqCntTx) : (uint8_t)(0x20u | chPtr->seqCntTx);
-            for (tmp = 0; tmp < 7u; tmp++)
-            {
-                msg[tmp + 1u] = chPtr->txBuffer[tmp + (chPtr->txOffset)];
-            }
-            if (CAN_OK == VWTP_SENDMESSAGE(chPtr->cfg.txId, dlc, msg))
-            {
-                VWTP_LOCK();
                 VwTp_ArmTxDelay(chPtr);
                 chPtr->idleTicks = 0u;
-                if (0u != requestAck)
+                if (0u != isFinalOrSingle)
+                {
+                    chPtr->txState = (dlc != 1u) ? VWTP_ACK : VWTP_FINISHED;
+                }
+                else if (0u != requestAck)
                 {
                     chPtr->txState = VWTP_ACK;
                 }
@@ -1080,11 +1174,11 @@ static void VwTp_HandleTx(VwTp_ChannelType * const chPtr)
                         chPtr->seqCntTx = 0u;
                     }
                 }
-                VWTP_UNLOCK();
             }
+            VWTP_UNLOCK();
         }
     }
-    else if ((VWTP_IDLE == chPtr->txState) && (0u != chPtr->txFlags.keepalive))
+    else if ((VWTP_IDLE == txState) && (0u != txFlags.keepalive))
     {
         VwTp_sendKeepalive(chPtr);
     }

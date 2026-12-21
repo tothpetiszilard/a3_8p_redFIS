@@ -263,11 +263,17 @@ void NavApp_Receive(uint8_t * dataPtr, uint16_t len)
             NAVAPP_UNLOCK();
             break;
         case NAVAPP_CMD_REQAREA:
-            if ((NAVAPP_WRITE != appState) && (len >= 3u))
+        {
+            NavApp_StateType reqState;
+            NAVAPP_LOCK();
+            reqState = appState;
+            NAVAPP_UNLOCK();
+            if ((NAVAPP_WRITE != reqState) && (len >= 3u))
             {
                 NavApp_HandleReqArea(&dataPtr[1]);
                 break;
             }
+        }
             /* fall through */
         case NAVAPP_CMD_WRITE:
         case NAVAPP_CMD_SHOW:

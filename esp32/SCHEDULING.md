@@ -96,7 +96,7 @@ loop:
 |---|---:|---|
 | Every tick | **10 ms** | `DashApp_Cyclic(NULL)` and `NavApp_Cyclic(NULL)` (if nav routing enabled) |
 | `slotCounter % 5 == 0` | **50 ms** | `Dis_HandleInput()` — polls stalk buttons for responsive page/menu control |
-| `slotCounter % 10 == 0` | **100 ms** | `SysStates_ShouldShutdown()` — checks 30 s continuous ignition-off timer; on expiry calls `Can_DeInit()` and `SysStates_EnterDeepSleep()` |
+| `slotCounter % 10 == 0` | **100 ms** | `SysStates_ShouldShutdown()` — checks 30 s continuous ignition-off timer; on expiry quiesces `Diag`, signals `CAN_EVT_SHUTDOWN` to `CanTp` and suspends `App` so `CanTp` runs `Can_DeInit()` and `SysStates_EnterDeepSleep()` with zero concurrent CAN callers |
 | `slotCounter % 30 == 0` | **300 ms** | `Dis_StepDisplay()` — paced FIS label/value redraw state machine |
 
 ---
