@@ -94,7 +94,7 @@ def cmd_fonts(args: argparse.Namespace) -> int:
     from dis_configurator.fonts import summary
 
     try:
-        print(summary())
+        print(summary(args.bin))
     except OSError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

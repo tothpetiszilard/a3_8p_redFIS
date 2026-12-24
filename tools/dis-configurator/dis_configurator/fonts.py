@@ -150,10 +150,10 @@ def fonts_json(firmware: Optional[str] = None) -> dict:
     return {"fonts": [font.to_dict() for font in fonts]}
 
 
-def summary() -> str:
+def summary(firmware: Optional[str] = None) -> str:
     """Human-readable one-line summary of every extracted font."""
     lines = []
-    for font in extract_fonts():
+    for font in extract_fonts(firmware):
         codes = sorted(font.glyphs)
         lines.append(
             f"selector {font.selector} -> font {font.font_id} {font.name!r}: "

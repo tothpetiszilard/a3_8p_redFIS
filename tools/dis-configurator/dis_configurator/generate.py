@@ -6,6 +6,7 @@ from typing import List
 
 from dis_configurator.model import (
     BUILTIN_ENABLERS,
+    CONTENT_STRING_MAX,
     DIAG_CHANNELS,
     Project,
     config_files,
@@ -66,19 +67,39 @@ def _content_fields(mode: str, posX: int, posY: int, text: str, length: int, fon
     ]
 
 
-def _emit_row(row, indent: str) -> List[str]:
+def _content_string(text: str, length: int, where: str) -> str:
+    """DashApp_ContentType.string is a 14-byte C array: the serialized text
+    (including the terminating NUL) and the configured .len must both fit into
+    that payload before rendering, otherwise the generated initializer cannot
+    initialize the array."""
+    if len(text.encode("utf-8")) + 1 > CONTENT_STRING_MAX:
+        raise ValueError(
+            f"{where}: {text!r} is {len(text.encode('utf-8'))} characters, more than "
+            f"the {CONTENT_STRING_MAX - 1} that fit into the {CONTENT_STRING_MAX}-byte "
+            f"string[] (terminating NUL included)"
+        )
+    if length > CONTENT_STRING_MAX:
+        raise ValueError(
+            f"{where}: len {length} exceeds the {CONTENT_STRING_MAX}-byte string[] payload"
+        )
+    return text
+
+
+def _emit_row(row, where: str, indent: str) -> List[str]:
     label, value, diag = row.label, row.value, row.diag
     label_len = label.len if label.len is not None else len(label.text)
+    label_text = _content_string(label.text, label_len, f"{where}.label")
+    value_text = _content_string(value.format, value.len, f"{where}.value")
 
     lines = [indent + "{"]
     lines.append(indent + "    .label =")
     lines.append(indent + "    {")
-    for field in _content_fields(label.mode, label.posX, label.posY, label.text, label_len, label.font):
+    for field in _content_fields(label.mode, label.posX, label.posY, label_text, label_len, label.font):
         lines.append(indent + "        " + field)
     lines.append(indent + "    },")
     lines.append(indent + "    .value =")
     lines.append(indent + "    {")
-    for field in _content_fields(value.mode, value.posX, value.posY, value.format, value.len, value.font):
+    for field in _content_fields(value.mode, value.posX, value.posY, value_text, value.len, value.font):
         lines.append(indent + "        " + field)
     lines.append(indent + "    },")
     lines.append(indent + "    .diag =")
@@ -127,8 +148,8 @@ def render(project: Project) -> str:
     for pi, page in enumerate(project.pages):
         lines.append(f"static const DisRowType disRows{pi}[] =")
         lines.append("{")
-        for row in page.rows:
-            lines += _emit_row(row, "    ")
+        for ri, row in enumerate(page.rows):
+            lines += _emit_row(row, f"pages[{pi}].rows[{ri}]", "    ")
         lines.append("};")
         lines.append("")
 

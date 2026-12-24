@@ -112,6 +112,24 @@ class TestValidation(unittest.TestCase):
         project.pages[0].rows[0].diag.ch = "3"
         self.assertEqual([], validate(project))
 
+    def test_numeric_channel_bounds(self):
+        project = default_project()
+        project.pages[0].rows[0].diag.ch = "0"
+        project.pages[0].rows[1].diag.ch = "255"
+        self.assertEqual([], validate(project))
+
+    def test_numeric_channel_negative_rejected(self):
+        project = default_project()
+        project.pages[0].rows[0].diag.ch = "-1"
+        errors = validate(project)
+        self.assertTrue(any("diag.ch" in e for e in errors))
+
+    def test_numeric_channel_too_large_rejected(self):
+        project = default_project()
+        project.pages[0].rows[0].diag.ch = "300"
+        errors = validate(project)
+        self.assertTrue(any("diag.ch" in e for e in errors))
+
     def test_channel_wrong_source(self):
         project = default_project()
         project.pages[0].rows[0].diag.src = "enginediag"
@@ -144,6 +162,34 @@ class TestValidation(unittest.TestCase):
         project.pages[0].rows[0].label.text = ""
         errors = validate(project)
         self.assertTrue(any("label.text" in e for e in errors))
+
+    def test_label_text_13_chars_accepted(self):
+        project = default_project()
+        project.pages[0].rows[0].label.text = "x" * 13
+        self.assertEqual([], validate(project))
+
+    def test_label_text_14_chars_rejected(self):
+        project = default_project()
+        project.pages[0].rows[0].label.text = "x" * 14
+        errors = validate(project)
+        self.assertTrue(any("label.text" in e for e in errors))
+
+    def test_label_text_utf8_rejected(self):
+        project = default_project()
+        project.pages[0].rows[0].label.text = "á" * 8
+        errors = validate(project)
+        self.assertTrue(any("label.text" in e for e in errors))
+
+    def test_format_13_chars_accepted(self):
+        project = default_project()
+        project.pages[0].rows[0].value.format = "x" * 13
+        self.assertEqual([], validate(project))
+
+    def test_format_14_chars_rejected(self):
+        project = default_project()
+        project.pages[0].rows[0].value.format = "x" * 14
+        errors = validate(project)
+        self.assertTrue(any("value.format" in e for e in errors))
 
     def test_too_many_rows(self):
         project = default_project()

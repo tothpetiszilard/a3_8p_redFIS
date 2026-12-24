@@ -165,6 +165,36 @@ class TestRenderRejectsInvalid(unittest.TestCase):
         with self.assertRaises(ValueError):
             render(project)
 
+    def test_oversized_label_text_raises(self):
+        project = default_project()
+        project.pages[0].rows[0].label.text = "x" * 14
+        with self.assertRaises(ValueError):
+            render(project)
+
+    def test_oversized_format_raises(self):
+        project = default_project()
+        project.pages[0].rows[0].value.format = "x" * 14
+        with self.assertRaises(ValueError):
+            render(project)
+
+    def test_oversized_len_raises(self):
+        project = default_project()
+        project.pages[0].rows[0].value.len = 15
+        with self.assertRaises(ValueError):
+            render(project)
+
+    def test_len_boundary_accepted(self):
+        project = default_project()
+        project.pages[0].rows[0].label.len = 14
+        self.assertIn(".len = 14u,", render(project))
+
+    def test_error_names_the_offending_row(self):
+        project = default_project()
+        project.pages[0].rows[0].label.text = "x" * 14
+        with self.assertRaises(ValueError) as ctx:
+            render(project)
+        self.assertIn("pages[0].rows[0].label", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

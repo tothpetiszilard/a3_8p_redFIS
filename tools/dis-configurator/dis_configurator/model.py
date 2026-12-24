@@ -98,6 +98,10 @@ DASHDIAG_CHANNELS = (
 
 DIAG_CHANNELS = {"enginediag": ENGINEDIAG_CHANNELS, "dashdiag": DASHDIAG_CHANNELS}
 
+# DashApp_ContentType.string is a 14-byte C array, so the serialized label and
+# format strings (including the terminating NUL) must fit into 14 bytes.
+CONTENT_STRING_MAX = 14
+
 BUILTIN_ENABLERS = ("DisEnabler_Always", "DisEnabler_NavReady")
 
 FONTS = ("S", "L")
@@ -325,24 +329,38 @@ def validate(project: Project) -> List[str]:
                 _check_uint(errors, f"{rprefix}.label.len", label.len, 0, 255)
             if not label.text:
                 errors.append(f"{rprefix}.label.text: empty label text")
+            elif len(label.text.encode("utf-8")) + 1 > CONTENT_STRING_MAX:
+                errors.append(
+                    f"{rprefix}.label.text: {label.text!r} is {len(label.text.encode('utf-8'))} "
+                    f"characters, more than the {CONTENT_STRING_MAX - 1} that fit into the "
+                    f"14-byte string[] (terminating NUL included)"
+                )
 
             _check_uint(errors, f"{rprefix}.value.posX", value.posX, 0, 255)
             _check_uint(errors, f"{rprefix}.value.posY", value.posY, 0, 255)
             _check_enum(errors, f"{rprefix}.value.font", value.font, FONTS)
             _check_enum(errors, f"{rprefix}.value.mode", value.mode, MODES)
             _check_uint(errors, f"{rprefix}.value.len", value.len, 0, 255)
+            if len(value.format.encode("utf-8")) + 1 > CONTENT_STRING_MAX:
+                errors.append(
+                    f"{rprefix}.value.format: {value.format!r} is {len(value.format.encode('utf-8'))} "
+                    f"characters, more than the {CONTENT_STRING_MAX - 1} that fit into the "
+                    f"14-byte string[] (terminating NUL included)"
+                )
 
             _check_enum(errors, f"{rprefix}.diag.src", diag.src, DIAG_SRCS)
             if diag.src in DIAG_SRCS:
                 channels = _channels_for(diag.src)
                 if diag.ch not in channels:
                     try:
-                        int(diag.ch)
+                        ch = int(diag.ch)
                     except ValueError:
                         errors.append(
                             f"{rprefix}.diag.ch: {diag.ch!r} is neither a known channel "
                             f"nor an integer"
                         )
+                    else:
+                        _check_uint(errors, f"{rprefix}.diag.ch", ch, 0, 255)
             # Dis_Init() inits exactly one diag source (dis.c): bench mode runs
             # DashDiag_Init() only, normal mode EngineDiag_Init() only, so a
             # project must not mix the two sources.

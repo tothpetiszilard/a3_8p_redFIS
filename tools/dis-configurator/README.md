@@ -218,7 +218,8 @@ python3 -m unittest discover -s tests -t .
 
 The suite covers the model, validation (including the bench-mode diag source
 rules), the Kconfig reader, the C generator (including escaping, enabler
-emission and channel mapping), the CLI and the HTTP endpoints of the GUI
-server (including the font viewer endpoints), plus consistency tests pinning
-the shipped headers to `render(default_project())` and
-`render(default_project(bench_mode=True))`.
+emission and channel mapping), the CLI (including the `fonts --bin` image
+selection), the font extractor (including synthetic firmware images) and the
+HTTP endpoints of the GUI server (including the font viewer endpoints), plus
+consistency tests pinning the shipped headers to `render(default_project())`
+and `render(default_project(bench_mode=True))`.
