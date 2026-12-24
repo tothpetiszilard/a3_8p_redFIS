@@ -1,10 +1,9 @@
 {
-  "schema": 2,
+  "schema": 1,
   "target": "esp32 (CONFIG_BENCH_TEST_MODE=y)",
-  "benchMode": true,
   "pages": [
     {
-      "name": "Status",
+      "name": "Cluster info",
       "enabler": null,
       "rows": [
         {
@@ -16,7 +15,7 @@
             "mode": "ADD"
           },
           "value": {
-            "posX": 24,
+            "posX": 36,
             "posY": 11,
             "font": "L",
             "mode": "ADD",
@@ -31,14 +30,14 @@
         },
         {
           "label": {
-            "text": "Oil:",
+            "text": "Coolant:",
             "posX": 1,
             "posY": 21,
             "font": "S",
             "mode": "ADD"
           },
           "value": {
-            "posX": 24,
+            "posX": 36,
             "posY": 21,
             "font": "L",
             "mode": "ADD",
@@ -47,20 +46,20 @@
           },
           "diag": {
             "src": "dashdiag",
-            "ch": "DASHDIAG_CH_OILPRESSURE",
+            "ch": "DASHDIAG_CH_COOLANTTEMP",
             "timeout": 10000
           }
         },
         {
           "label": {
-            "text": "EGT:",
+            "text": "Fuel:",
             "posX": 1,
             "posY": 31,
             "font": "S",
             "mode": "ADD"
           },
           "value": {
-            "posX": 24,
+            "posX": 36,
             "posY": 31,
             "font": "L",
             "mode": "ADD",
@@ -75,5 +74,6 @@
         }
       ]
     }
-  ]
+  ],
+  "benchMode": true
 }

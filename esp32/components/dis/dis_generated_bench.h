@@ -26,7 +26,7 @@ static const DisRowType disRows0[] =
         .value =
         {
             .mode = DASHAPP_ADD,
-            .posX = 24u,
+            .posX = 36u,
             .posY = 11u,
             .string = "%- 3d C",
             .len = 4u,
@@ -45,14 +45,14 @@ static const DisRowType disRows0[] =
             .mode = DASHAPP_ADD,
             .posX = 1u,
             .posY = 21u,
-            .string = "Oil:",
-            .len = 4u,
+            .string = "Coolant:",
+            .len = 8u,
             .ft = DASHAPP_FONT_S,
         },
         .value =
         {
             .mode = DASHAPP_ADD,
-            .posX = 24u,
+            .posX = 36u,
             .posY = 21u,
             .string = "%- 3d C",
             .len = 4u,
@@ -61,7 +61,7 @@ static const DisRowType disRows0[] =
         .diag =
         {
             .src = DIS_DIAG_SRC_DASHDIAG,
-            .ch = DASHDIAG_CH_OILPRESSURE,
+            .ch = DASHDIAG_CH_COOLANTTEMP,
             .timeout = 10000u,
         },
     },
@@ -71,14 +71,14 @@ static const DisRowType disRows0[] =
             .mode = DASHAPP_ADD,
             .posX = 1u,
             .posY = 31u,
-            .string = "EGT:",
-            .len = 4u,
+            .string = "Fuel:",
+            .len = 5u,
             .ft = DASHAPP_FONT_S,
         },
         .value =
         {
             .mode = DASHAPP_ADD,
-            .posX = 24u,
+            .posX = 36u,
             .posY = 31u,
             .string = "%- 3d C",
             .len = 4u,
@@ -96,7 +96,7 @@ static const DisRowType disRows0[] =
 static const DisPageType disPages[] =
 {
     {
-        .name = "Status",
+        .name = "Cluster info",
         .enable = NULL,
         .rowCount = 3u,
         .rows = disRows0,
