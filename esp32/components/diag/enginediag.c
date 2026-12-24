@@ -16,7 +16,7 @@ typedef struct
 static portMUX_TYPE engineDiagMux = portMUX_INITIALIZER_UNLOCKED;
 static EngineDiag_ChannelType channels[ENGINEDIAG_CH_MAX];
 
-const uint8_t ChIdxToDid[ENGINEDIAG_CH_MAX] = 
+static const uint8_t ChIdxToDid[ENGINEDIAG_CH_MAX] = 
 {
     [ENGINEDIAG_CH_COOLANTTEMP1] = 1u,
     [ENGINEDIAG_CH_DURMI1] = 1u,
@@ -34,7 +34,7 @@ const uint8_t ChIdxToDid[ENGINEDIAG_CH_MAX] =
     [ENGINEDIAG_CH_EGTEMP74] = 74u,
     [ENGINEDIAG_CH_LAMBDA74] = 74u,
 };
-const uint8_t ChIdxToDidOffset[ENGINEDIAG_CH_MAX] = 
+static const uint8_t ChIdxToDidOffset[ENGINEDIAG_CH_MAX] = 
 {
     [ENGINEDIAG_CH_COOLANTTEMP1] = 3u,
     [ENGINEDIAG_CH_DURMI1] = 2u,

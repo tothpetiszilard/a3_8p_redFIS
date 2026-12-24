@@ -1,0 +1,108 @@
+import unittest
+
+from dis_configurator.model import (
+    DASHDIAG_CHANNELS,
+    ENGINEDIAG_CHANNELS,
+    Page,
+    Project,
+    default_project,
+    validate,
+)
+
+
+class TestDefaultProject(unittest.TestCase):
+    def test_default_valid(self):
+        project = default_project()
+        self.assertEqual([], validate(project))
+
+    def test_default_roundtrip(self):
+        project = default_project()
+        restored = Project.from_json(project.to_json())
+        self.assertEqual(project.to_dict(), restored.to_dict())
+
+    def test_default_has_one_page_three_rows(self):
+        project = default_project()
+        self.assertEqual(1, len(project.pages))
+        self.assertEqual(3, len(project.pages[0].rows))
+        self.assertIsNone(project.pages[0].enabler)
+
+
+class TestValidation(unittest.TestCase):
+    def test_no_pages(self):
+        project = Project(pages=[])
+        errors = validate(project)
+        self.assertTrue(any("pages" in e for e in errors))
+
+    def test_page_without_rows(self):
+        project = Project(pages=[Page(name="Empty", enabler=None, rows=[])])
+        errors = validate(project)
+        self.assertTrue(any("rows" in e for e in errors))
+
+    def test_bad_enabler_name(self):
+        project = default_project()
+        project.pages[0].enabler = "my enabler!"
+        errors = validate(project)
+        self.assertTrue(any("enabler" in e for e in errors))
+
+    def test_unknown_channel(self):
+        project = default_project()
+        project.pages[0].rows[0].diag.ch = "DASHDIAG_CH_NOPE"
+        errors = validate(project)
+        self.assertTrue(any("diag.ch" in e for e in errors))
+
+    def test_numeric_channel_accepted(self):
+        project = default_project()
+        project.pages[0].rows[0].diag.ch = "3"
+        self.assertEqual([], validate(project))
+
+    def test_channel_wrong_source(self):
+        project = default_project()
+        project.pages[0].rows[0].diag.src = "enginediag"
+        project.pages[0].rows[0].diag.ch = "DASHDIAG_CH_VEHICLESPEED"
+        errors = validate(project)
+        self.assertTrue(any("diag.ch" in e for e in errors))
+
+    def test_out_of_range_positions(self):
+        project = default_project()
+        project.pages[0].rows[0].label.posX = 300
+        project.pages[0].rows[0].value.posY = -1
+        errors = validate(project)
+        self.assertEqual(2, len(errors))
+
+    def test_timeout_range(self):
+        project = default_project()
+        project.pages[0].rows[0].diag.timeout = 70000
+        errors = validate(project)
+        self.assertTrue(any("timeout" in e for e in errors))
+
+    def test_bad_font_and_mode(self):
+        project = default_project()
+        project.pages[0].rows[0].label.font = "XL"
+        project.pages[0].rows[0].value.mode = "OVERWRITE"
+        errors = validate(project)
+        self.assertEqual(2, len(errors))
+
+    def test_empty_label_text(self):
+        project = default_project()
+        project.pages[0].rows[0].label.text = ""
+        errors = validate(project)
+        self.assertTrue(any("label.text" in e for e in errors))
+
+    def test_too_many_rows(self):
+        project = default_project()
+        row = project.pages[0].rows[0]
+        project.pages[0].rows = [row] * 300
+        errors = validate(project)
+        self.assertTrue(any("255" in e for e in errors))
+
+
+class TestChannelTables(unittest.TestCase):
+    def test_engine_channels_count(self):
+        self.assertEqual(15, len(ENGINEDIAG_CHANNELS))
+
+    def test_dash_channels_count(self):
+        self.assertEqual(6, len(DASHDIAG_CHANNELS))
+
+
+if __name__ == "__main__":
+    unittest.main()

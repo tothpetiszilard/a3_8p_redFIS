@@ -23,6 +23,18 @@ Selectable in "menuconfig":
 You may select "FIS-Control" in your RNS-E custom firmware in this case, and RedFIS will do the routing of the display data from RNS-E to the Dash - if that last "page" is selected using the Up/Down stalk buttons. This feature can be enabled (or disabled) in the menuconfig.
 Default state is enabled, since my car has a navigation with custom firmware and "FIS-Control" option enabled.
 
+## DIS page configurator
+The DIS pages (constant label + decoded diag value per row) are compile-time configuration: a generated page table (`esp32/components/dis/dis_generated.h`) walked by the `dis` core. Each page can carry an *enabler* function - a `bool (void)` deciding whether the page is reachable at runtime - so "special" pages (e.g. gated on the RNS-E connection or on an application condition) appear and disappear automatically.
+
+The graphical configurator runs on the PC and generates that header:
+
+```sh
+cd tools/dis-configurator
+python3 -m dis_configurator.cli serve   # open http://127.0.0.1:8224/
+```
+
+Edit pages/rows/enablers in the browser (with live dash preview), then export `dis_generated.h` back into `esp32/components/dis/`. The CLI can export/validate project files headlessly as well - see `tools/dis-configurator/README.md`.
+
 <i>Brave volunteers are warmly welcomed for testing... :)</i>
 
 Used and helpful sources:<br>

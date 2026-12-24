@@ -14,5 +14,20 @@ menu "Driver Information System Configuration"
             If it is enabled, and RNS-E custom firmware is installed,
             RedFIS will route the navigation info to the dash if that page is selected.
             You can not use this feature if you dont have custom firmware or FIS control is not enabled on the nav.
-endmenu # "DIS Configuration"
 
+    config DIS_NAV_WRAP
+        bool "Wrap page navigation (last page scrolls to first page)"
+        default "n"
+        help
+            Without wrapping, UP on the last page and DOWN on the first page keep the page.
+            With wrapping, navigation cycles through the enabled pages in both directions.
+
+    config DIS_ENABLER_NAV_READY
+        bool "Compile the NavApp-ready page enabler"
+        default "y"
+        help
+            Compiles DisEnabler_NavReady(), usable by generated pages as the enabler
+            of a special page that is only reachable while the RNS-E (custom firmware)
+            is connected. Custom enablers may also be provided by the application and
+            referenced by name from the generated page table.
+endmenu # "DIS Configuration"

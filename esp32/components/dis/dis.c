@@ -1,53 +1,48 @@
 #include "dis.h"
 #include "dis_cfg.h"
-#include "kwp.h"
-#include "kwp_cfg.h"
-#include "string.h"
+#include "dis_enablers.h"
 #include "stalkButtons.h"
 
 typedef enum
 {
-    DIS_PROCESS,
-    DIS_DISPLAY_C,
-    DIS_DISPLAY_V,
+    DIS_TASK_LABELS,
+    DIS_TASK_VALUES,
 } DisDspTaskType;
 
-static const DisPageType pages[1] =
-{
-    {
-        .labelCnt = 3,
-        .labels = pageLabels[0],
-        .dataCnt = 3,
-        .data = pageData[0],
-        .diagCnt = 3,
-        .diagChs = pageDiag[0],
-    }
-};
-
-static void Dis_CreateStrings(DashApp_ContentType * out, const DashApp_ContentType * const row, uint8_t * data);
-static void HandleDisplay(const DisPageType * pagePtr);
+#define DIS_PAGE_NONE (0xFFu)
 
 static uint8_t actualPage = 0u;
 static uint8_t actualRow = 0u;
+static DisDspTaskType dspTask = DIS_TASK_LABELS;
 static DashApp_ContentType dspBuffer;
 static uint8_t diagBuffer[3u];
-#if (0 != CONFIG_DIS_NAV_ROUTING)
+#if (0 != DIS_CFG_NAV_ROUTING)
 static uint8_t wasRoutingActive = 0u;
 static uint8_t isRoutingActive = 0u;
 #endif
-#if (1 == CONFIG_DIS_STALKBUTTON_RESET_EXIT_ENTER)
+#if (1 == DIS_CFG_RESET_EXIT_ENTER)
 static uint8_t exited = 0u;
 #endif
+
+static void Dis_CreateStrings(DashApp_ContentType * out, const DashApp_ContentType * const row, uint8_t * data);
+static void Dis_HandleDisplay(void);
+static Diag_ReturnType Dis_GetDiagData(const DisDiagRefType * const ref);
+static bool Dis_PageEnabled(const uint8_t pageIdx);
+static void Dis_Navigate(const int8_t direction);
+static void Dis_RecoverPage(void);
+static uint8_t Dis_StepPage(const uint8_t page, const int8_t direction, const uint8_t total);
+static uint8_t Dis_TotalPages(void);
 
 void Dis_Init(void)
 {
     actualPage = 0u;
     actualRow = 0u;
-    #if (0 != CONFIG_DIS_NAV_ROUTING)
+    dspTask = DIS_TASK_LABELS;
+    #if (0 != DIS_CFG_NAV_ROUTING)
     wasRoutingActive = 0u;
     isRoutingActive = 0u;
     #endif
-    #if (1 == CONFIG_DIS_STALKBUTTON_RESET_EXIT_ENTER)
+    #if (1 == DIS_CFG_RESET_EXIT_ENTER)
     exited = 0u;
     #endif
     #if (1 == CONFIG_BENCH_TEST_MODE)
@@ -60,25 +55,19 @@ void Dis_Init(void)
 void Dis_HandleInput(void)
 {
     const DashApp_ReturnType dashStatus = DashApp_GetStatus();
-    StalkButtons_Type buttons = StalkButtons_Get();
+    const StalkButtons_Type buttons = StalkButtons_Get();
 
     if (DASHAPP_ERR != dashStatus)
     {
-        #if (0 != CONFIG_DIS_NAV_ROUTING)
-        if ((STALKBUTTONS_UP == buttons) && ((1u + (sizeof(pages) / sizeof(pages[0]))) > actualPage))
-        #else
-        if ((STALKBUTTONS_UP == buttons) && ((sizeof(pages) / sizeof(pages[0])) > actualPage))
-        #endif //CONFIG_DIS_NAV_ROUTING
+        if (STALKBUTTONS_UP == buttons)
         {
-            actualPage++;
-            actualRow = 0u;
+            Dis_Navigate(1);
         }
-        else if ((STALKBUTTONS_DOWN == buttons) && (0u < actualPage))
+        else if (STALKBUTTONS_DOWN == buttons)
         {
-            actualPage--;
-            actualRow = 0u;
+            Dis_Navigate(-1);
         }
-        #if (1 == CONFIG_DIS_STALKBUTTON_RESET_EXIT_ENTER)
+        #if (1 == DIS_CFG_RESET_EXIT_ENTER)
         else if (STALKBUTTONS_RESET == buttons)
         {
             if (0u == exited)
@@ -105,23 +94,22 @@ void Dis_HandleInput(void)
     }
     else
     {
-        #if (0 != CONFIG_DIS_NAV_ROUTING)
+        #if (0 != DIS_CFG_NAV_ROUTING)
         // Dashboard is not available, report it to Nav also
         (void)NavApp_Pause();
-        #endif //CONFIG_DIS_NAV_ROUTING
+        #endif //DIS_CFG_NAV_ROUTING
     }
 }
 
 void Dis_StepDisplay(void)
 {
-    const DisPageType * pagePtr = NULL;
     const DashApp_ReturnType dashStatus = DashApp_GetStatus();
 
     if (DASHAPP_OK == dashStatus)
     {
-        if (actualPage < (sizeof(pages) / sizeof(pages[0])))
+        #if (0 != DIS_CFG_NAV_ROUTING)
+        if (actualPage < DIS_CFG_PAGE_COUNT)
         {
-            #if (0 != CONFIG_DIS_NAV_ROUTING)
             isRoutingActive = 0u;
             if (wasRoutingActive != isRoutingActive)
             {
@@ -131,14 +119,18 @@ void Dis_StepDisplay(void)
                     wasRoutingActive = isRoutingActive;
                 }
             }
-            else
-            #endif //CONFIG_DIS_NAV_ROUTING
+            else if (Dis_PageEnabled(actualPage))
             {
-                pagePtr = &pages[actualPage];
-                HandleDisplay(pagePtr);
+                Dis_HandleDisplay();
+            }
+            else
+            {
+                /* The selected page got disabled by its enabler */
+                Dis_RecoverPage();
             }
         }
-        #if (0 != CONFIG_DIS_NAV_ROUTING)
+        #endif //DIS_CFG_NAV_ROUTING
+        #if (1 == DIS_CFG_NAV_ROUTING)
         else if (0u == isRoutingActive) // routing is not active but it should be
         {
             if (DASHAPP_OK == DashApp_ClearScreen())
@@ -156,9 +148,19 @@ void Dis_StepDisplay(void)
         {
             // Nothing to do here
         }
-        #endif //CONFIG_DIS_NAV_ROUTING
+        #else
+        if (Dis_PageEnabled(actualPage))
+        {
+            Dis_HandleDisplay();
+        }
+        else
+        {
+            /* The selected page got disabled by its enabler */
+            Dis_RecoverPage();
+        }
+        #endif //DIS_CFG_NAV_ROUTING
     }
-    #if (0 != CONFIG_DIS_NAV_ROUTING)
+    #if (0 != DIS_CFG_NAV_ROUTING)
     else if ((DASHAPP_PAUSE == dashStatus) && (0u != isRoutingActive))
     {
         if (NAVAPP_OK == NavApp_Pause())
@@ -167,7 +169,7 @@ void Dis_StepDisplay(void)
             wasRoutingActive = isRoutingActive;
         }
     }
-    #endif //CONFIG_DIS_NAV_ROUTING
+    #endif //DIS_CFG_NAV_ROUTING
 }
 
 void Dis_Cyclic(void *pvParameters)
@@ -177,20 +179,106 @@ void Dis_Cyclic(void *pvParameters)
     Dis_StepDisplay();
 }
 
-static void HandleDisplay(const DisPageType * pagePtr)
+static uint8_t Dis_TotalPages(void)
 {
-    static DisDspTaskType dspTask = DIS_DISPLAY_C;
+    #if (0 != DIS_CFG_NAV_ROUTING)
+    /* The routing page is the last virtual page */
+    return (uint8_t)(DIS_CFG_PAGE_COUNT + 1u);
+    #else
+    return DIS_CFG_PAGE_COUNT;
+    #endif
+}
+
+static bool Dis_PageEnabled(const uint8_t pageIdx)
+{
+    bool enabled = true;
+
+    if (pageIdx < DIS_CFG_PAGE_COUNT)
+    {
+        const DisEnablerFnType enable = DIS_CFG_PAGE_TABLE[pageIdx].enable;
+        enabled = (NULL == enable) ? true : enable();
+    }
+    /* The routing page (last virtual page) is always enabled */
+
+    return enabled;
+}
+
+static uint8_t Dis_StepPage(const uint8_t page, const int8_t direction, const uint8_t total)
+{
+    int stepped = (int)page + direction;
+    #if (0 != DIS_CFG_NAV_WRAP)
+    stepped = ((stepped % (int)total) + (int)total) % (int)total;
+    #endif
+
+    return ((stepped >= 0) && (stepped < (int)total)) ? (uint8_t)stepped : DIS_PAGE_NONE;
+}
+
+static void Dis_Navigate(const int8_t direction)
+{
+    const uint8_t total = Dis_TotalPages();
+    uint8_t page = actualPage;
+    bool found = false;
+    uint8_t scanned = 0u;
+
+    while ((scanned < total) && (!found))
+    {
+        scanned++;
+        const uint8_t next = Dis_StepPage(page, direction, total);
+        if (DIS_PAGE_NONE == next)
+        {
+            break;
+        }
+        page = next;
+        found = Dis_PageEnabled(page);
+    }
+
+    if (found)
+    {
+        actualPage = page;
+        actualRow = 0u;
+    }
+}
+
+static void Dis_RecoverPage(void)
+{
+    const uint8_t total = Dis_TotalPages();
+    uint8_t page = actualPage;
+    bool found = false;
+    uint8_t scanned = 0u;
+
+    while ((scanned < total) && (!found))
+    {
+        scanned++;
+        page = Dis_StepPage(page, 1, total);
+        if (DIS_PAGE_NONE == page)
+        {
+            page = 0u;
+        }
+        found = Dis_PageEnabled(page);
+    }
+
+    if (found)
+    {
+        actualPage = page;
+        actualRow = 0u;
+    }
+}
+
+static void Dis_HandleDisplay(void)
+{
     const DashApp_ReturnType status = DashApp_GetStatus();
+    const DisPageType * const pagePtr = &DIS_CFG_PAGE_TABLE[actualPage];
+
     if (DASHAPP_OK == status)
     {
         /* Display is ready */
         switch (dspTask)
         {
-            case DIS_DISPLAY_C:
-                if (actualRow < pagePtr->labelCnt)
+            case DIS_TASK_LABELS:
+                if (actualRow < pagePtr->rowCount)
                 {
                     // Send constant labels
-                    if (DASHAPP_OK == DashApp_Print((DashApp_ContentType *)&pagePtr->labels[actualRow]))
+                    if (DASHAPP_OK == DashApp_Print(&pagePtr->rows[actualRow].label))
                     {
                         actualRow++;
                     }
@@ -198,20 +286,16 @@ static void HandleDisplay(const DisPageType * pagePtr)
                 else
                 {
                     actualRow = 0u;
-                    dspTask = DIS_DISPLAY_V;
+                    dspTask = DIS_TASK_VALUES;
                 }
                 break;
-            case DIS_DISPLAY_V:
-                if (actualRow < pagePtr->dataCnt)
+            case DIS_TASK_VALUES:
+                if (actualRow < pagePtr->rowCount)
                 {
-                    // Create strings from KWP data
-                    #if (1 == CONFIG_BENCH_TEST_MODE)
-                    if (DIAG_OK == DashDiag_GetChData(pagePtr->diagChs[actualRow].diagCh, diagBuffer, pagePtr->diagChs[actualRow].timeout))
-                    #else
-                    if (DIAG_OK == EngineDiag_GetChData(pagePtr->diagChs[actualRow].diagCh, diagBuffer, pagePtr->diagChs[actualRow].timeout))
-                    #endif
+                    // Create strings from diag data
+                    if (DIAG_OK == Dis_GetDiagData(&pagePtr->rows[actualRow].diag))
                     {
-                        Dis_CreateStrings(&dspBuffer, &pages[actualPage].data[actualRow], diagBuffer);
+                        Dis_CreateStrings(&dspBuffer, &pagePtr->rows[actualRow].value, diagBuffer);
                         // Send values
                         if (DASHAPP_OK == DashApp_Print(&dspBuffer))
                         {
@@ -222,7 +306,7 @@ static void HandleDisplay(const DisPageType * pagePtr)
                 else
                 {
                     actualRow = 0u;
-                    dspTask = DIS_DISPLAY_C;
+                    dspTask = DIS_TASK_LABELS;
                 }
                 break;
             default:
@@ -231,7 +315,7 @@ static void HandleDisplay(const DisPageType * pagePtr)
     }
     else if (DASHAPP_ERR == status)
     {
-        dspTask = DIS_DISPLAY_C;
+        dspTask = DIS_TASK_LABELS;
         actualRow = 0u;
         /* Display is not available */
     }
@@ -239,6 +323,22 @@ static void HandleDisplay(const DisPageType * pagePtr)
     {
         /* A command is in progress */
     }
+}
+
+static Diag_ReturnType Dis_GetDiagData(const DisDiagRefType * const ref)
+{
+    Diag_ReturnType result;
+
+    if (DIS_DIAG_SRC_DASHDIAG == ref->src)
+    {
+        result = DashDiag_GetChData((DashDiag_ChannelIdType)ref->ch, diagBuffer, ref->timeout);
+    }
+    else
+    {
+        result = EngineDiag_GetChData((EngineDiag_ChannelIdType)ref->ch, diagBuffer, ref->timeout);
+    }
+
+    return result;
 }
 
 static void Dis_CreateStrings(DashApp_ContentType * out, const DashApp_ContentType * const row, uint8_t * data)

@@ -1,0 +1,970 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DIS Page Configurator</title>
+<style>
+  :root {
+    --bg: #1e2129; --panel: #262a35; --panel2: #2e3340; --line: #3a4050;
+    --text: #dce1ec; --dim: #8b93a7; --accent: #4f8ef7; --ok: #3fb27f;
+    --err: #e5534b; --warn: #dab44e; --mono: "SF Mono", "Menaces regular", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; gap: 10px; align-items: center; padding: 10px 14px;
+           background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0 10px 0 0; }
+  header input[type=text] { flex: 1; min-width: 200px; }
+  button, .btn { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+                 border-radius: 6px; padding: 5px 10px; cursor: pointer; font: inherit; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger:hover { border-color: var(--err); color: var(--err); }
+  input, select { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+                  border-radius: 5px; padding: 4px 6px; font: inherit; }
+  input:focus, select:focus { outline: 1px solid var(--accent); }
+  label { color: var(--dim); font-size: 11px; }
+  .layout { display: grid; grid-template-columns: 260px 1fr 420px; gap: 12px; padding: 12px;
+            align-items: start; }
+  .col { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+  .col h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim);
+            margin: 2px 0 8px; }
+  .pageitem { padding: 6px 8px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; }
+  .pageitem:hover { background: var(--panel2); }
+  .pageitem.sel { background: var(--panel2); border-color: var(--accent); }
+  .pageitem .pname { font-weight: 600; }
+  .pageitem .pmeta { color: var(--dim); font-size: 11px; }
+  .badge { display: inline-block; padding: 0 6px; border-radius: 8px; font-size: 10px;
+           border: 1px solid var(--line); color: var(--dim); }
+  .badge.special { border-color: var(--warn); color: var(--warn); }
+  .rowcard { border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin-bottom: 10px;
+             background: var(--panel); }
+  .rowcard h3 { margin: 0 0 8px; font-size: 12px; color: var(--dim); }
+  .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+  .grid label { display: block; margin-bottom: 2px; }
+  .grid input, .grid select { width: 100%; }
+  .wide { grid-column: span 2; }
+  .full { grid-column: 1 / -1; }
+  .toolbar { display: flex; gap: 8px; margin: 8px 0; flex-wrap: wrap; }
+  #errors { margin: 0 12px 12px; padding: 0; }
+  #errors li { color: var(--err); font-family: var(--mono); font-size: 11px; }
+  #previewWrap { display: flex; justify-content: center; }
+  canvas { background: #10141c; border: 1px solid var(--line); border-radius: 6px;
+           image-rendering: pixelated; max-width: 100%; height: auto; }
+  #valueXAuto { display: flex; align-items: center; gap: 6px; }
+  #valueXAuto button { padding: 4px 8px; font-size: 11px; }
+  #exportModal { position: fixed; inset: 0; background: rgba(0,0,0,.6); display: none;
+                 z-index: 10; }
+  #exportModal.open { display: flex; align-items: center; justify-content: center; }
+  #exportBox { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+               width: min(900px, 92vw); max-height: 86vh; display: flex; flex-direction: column;
+               padding: 14px; }
+  #exportBox pre { overflow: auto; background: #10141c; border: 1px solid var(--line);
+                  border-radius: 6px; padding: 10px; flex: 1; margin: 10px 0; font-size: 11px; }
+  .muted { color: var(--dim); }
+</style>
+</head>
+<body>
+<header>
+  <h1>DIS Page Configurator</h1>
+  <label>Target <input type="text" id="target" style="width:340px"></label>
+  <span style="flex:1"></span>
+  <button id="btnDefault" title="Load the stock project">Default</button>
+  <button id="btnLoad" title="Load project JSON">Load JSON</button>
+  <button id="btnSave" title="Download project JSON">Save JSON</button>
+  <button id="btnExport" class="primary" title="Generate dis_generated.h">Export header</button>
+  <input type="file" id="fileInput" accept=".json" style="display:none">
+</header>
+
+<div class="layout">
+  <div class="col">
+    <h2>Pages</h2>
+    <div id="pageList"></div>
+    <div class="toolbar">
+      <button id="btnAddPage" class="primary">+ Page</button>
+      <button id="btnPageUp">&uarr;</button>
+      <button id="btnPageDown">&darr;</button>
+      <button id="btnDelPage" class="danger">Delete</button>
+    </div>
+  </div>
+
+  <div class="col">
+    <h2>Page editor</h2>
+    <div class="grid" style="grid-template-columns: 2fr 1fr 1fr;">
+      <div><label>Name</label><input type="text" id="pageName"></div>
+      <div><label>Enabler</label><select id="pageEnabler">
+        <option value="">always (NULL)</option>
+        <option value="DisEnabler_NavReady">DisEnabler_NavReady</option>
+        <option value="__custom__">custom&hellip;</option>
+      </select></div>
+      <div><label>Custom enabler fn</label><input type="text" id="pageEnablerCustom"
+        placeholder="DisEnabler_MyCondition"></div>
+    </div>
+    <div id="rows"></div>
+    <div class="toolbar">
+      <button id="btnAddRow" class="primary">+ Row</button>
+    </div>
+    <ul id="errors"></ul>
+  </div>
+
+  <div class="col">
+    <h2>Preview (selected page)</h2>
+    <div id="previewWrap"><canvas id="preview" width="640" height="480"></canvas></div>
+    <p class="muted" id="previewHint"></p>
+  </div>
+</div>
+
+<div id="exportModal">
+  <div id="exportBox">
+    <div class="toolbar">
+      <strong>dis_generated.h</strong>
+      <span style="flex:1"></span>
+      <button id="btnCopy">Copy</button>
+      <button id="btnDownload" class="primary">Download</button>
+      <button id="btnClose">Close</button>
+    </div>
+    <pre id="exportPre"></pre>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+const CH = {
+  enginediag: ["ENGINEDIAG_CH_COOLANTTEMP1","ENGINEDIAG_CH_DURMI1","ENGINEDIAG_CH_QMI1",
+    "ENGINEDIAG_CH_ENGINESPEED1","ENGINEDIAG_CH_IATTEMP7","ENGINEDIAG_CH_FUELTEMP",
+    "ENGINEDIAG_CH_COOLANTTEMP7","ENGINEDIAG_CH_OILTEMP","ENGINEDIAG_CH_ENGINETEMP62",
+    "ENGINEDIAG_CH_COOLERTEMP62","ENGINEDIAG_CH_AMBITEMP62","ENGINEDIAG_CH_IATTEMP62",
+    "ENGINEDIAG_CH_EGTEMP67","ENGINEDIAG_CH_EGTEMP74","ENGINEDIAG_CH_LAMBDA74"],
+  dashdiag: ["DASHDIAG_CH_VEHICLESPEED","DASHDIAG_CH_ENGINESPEED","DASHDIAG_CH_OILPRESSURE",
+    "DASHDIAG_CH_COOLANTTEMP","DASHDIAG_CH_FUELLEVEL1","DASHDIAG_CH_FUELLEVEL2"],
+};
+const BUILTIN = ["DisEnabler_Always", "DisEnabler_NavReady"];
+const FONTS = ["S", "L"], MODES = ["ADD", "CLEAN"], SRCS = ["enginediag", "dashdiag"];
+
+const PREVIEW_SAMPLE = {
+  /* dashdiag: value strings per channel (decoder output for a typical frame) */
+  "DASHDIAG_CH_VEHICLESPEED": "128",
+  "DASHDIAG_CH_ENGINESPEED": "2100",
+  "DASHDIAG_CH_OILPRESSURE": "4.0",
+  "DASHDIAG_CH_COOLANTTEMP": "90.0",
+  "DASHDIAG_CH_FUELLEVEL1": "62.0",
+  "DASHDIAG_CH_FUELLEVEL2": "62.0",
+  /* enginediag: examples for the known channels; raw numeric channels fall
+   * back to the channel number itself */
+  "ENGINEDIAG_CH_COOLANTTEMP1": "90",
+  "ENGINEDIAG_CH_DURMI1": "3.4",
+  "ENGINEDIAG_CH_QMI1": "1.02",
+  "ENGINEDIAG_CH_ENGINESPEED1": "2100",
+  "ENGINEDIAG_CH_IATTEMP7": "32.5",
+  "ENGINEDIAG_CH_FUELTEMP": "88",
+  "ENGINEDIAG_CH_COOLANTTEMP7": "90.0",
+  "ENGINEDIAG_CH_OILTEMP": "105",
+  "ENGINEDIAG_CH_ENGINETEMP62": "92.0",
+  "ENGINEDIAG_CH_COOLERTEMP62": "78.0",
+  "ENGINEDIAG_CH_AMBITEMP62": "14.0",
+  "ENGINEDIAG_CH_IATTEMP62": "32.0",
+  "ENGINEDIAG_CH_EGTEMP67": "640.0",
+  "ENGINEDIAG_CH_EGTEMP74": "712.3",
+  "ENGINEDIAG_CH_LAMBDA74": "1.00",
+};
+
+/* FONT_S glyph metrics + bitmaps (extracted from swVer0980_S.bin RAM dump).
+ * [w, h, xOff, yOff, advance, bitmapHex] per codepoint; 1bpp LSB-first, row-major.
+ * Codepoints 0x01..0x7A: VAG FIS charset lowercase at 0x01..0x1A, ASCII at 0x20..0x7A. */
+const FONT_S = {
+  1: [9,10,0,4,10,"7c00fe00c300c000f800fe00c700c300ff01de01"],
+  2: [8,14,0,0,10,"030303033b7fe7c3c3c3c3e37f3f"],
+  3: [8,10,0,4,10,"7cfec703030303c7fe7c"],
+  4: [8,14,0,0,10,"c0c0c0c0dcfee7c3c3c3c3e7fedc"],
+  5: [9,10,0,4,10,"7c00fe00c7018301ff017f0003008701fe017c00"],
+  6: [6,14,0,0,8,"383c0c0c3f3f0c0c0c0c0c0c0c0c"],
+  7: [9,10,0,4,10,"bc01fe0183018301ff01be0180018301ff007c00"],
+  8: [8,14,0,0,10,"030303033b7fe7c3c3c3c3c3c3c3"],
+  9: [2,14,0,0,4,"0303000003030303030303030303"],
+  10: [6,14,0,0,8,"3030000030303030303030381f0f"],
+  11: [8,14,0,0,10,"03030303c3e3733b1f1f3b73e3c3"],
+  12: [2,14,0,0,4,"0303030303030303030303030303"],
+  13: [10,10,0,4,12,"db01ff0337033303330333033303330333033303"],
+  14: [8,10,0,4,10,"3b7fe7c3c3c3c3c3c3c3"],
+  15: [8,10,0,4,10,"3c7ee7c3c3c3c3e77e3c"],
+  16: [9,10,0,4,10,"7b00ff00c701c701ff007b000300030003000300"],
+  17: [10,8,0,2,12,"00030003c000c000330033000c000c00"],
+  18: [10,2,0,10,12,"ff03ff03"],
+  19: [6,14,2,0,12,"3333333333333333333333333333"],
+  20: [10,14,0,0,12,"03030303cc00cc00fc00fc00cc00cc00fc00fc00cc00cc0003030303"],
+  21: [10,14,0,0,12,"30003000fc00fc0033033303ff03ff0333033303fc00fc0030003000"],
+  22: [10,14,0,0,12,"fc00fc003303330333033303cf03cf030303030333033303fc00fc00"],
+  23: [0,0,6,14,6,""],
+  24: [10,10,0,2,12,"30007800fc00fe01b70333033000300030003000"],
+  25: [10,10,0,2,12,"30003000300030003303b703fe01fc0078003000"],
+  26: [10,10,0,2,12,"30007000e000c001ff03ff03c001e00070003000"],
+  27: [10,10,0,2,12,"300038001c000e00ff03ff030e001c0038003000"],
+  28: [0,0,4,14,4,""],
+  29: [7,14,0,0,8,"0c1c38307f7f00007f7f03070e0c"],
+  30: [11,7,0,3,12,"20007000f800fc01fe03ff07ff07"],
+  31: [11,7,0,4,12,"ff07ff07fe03fc01f80070002000"],
+  32: [0,0,4,14,4,""],
+  33: [2,14,0,0,4,"0303030303030303030300000303"],
+  34: [6,6,0,0,8,"333333333333"],
+  35: [10,14,0,0,12,"cc00cc00cc00cc00ff03ff03cc00cc00ff03ff03cc00cc00cc00cc00"],
+  36: [10,14,0,0,12,"30003000fe01ff0133003300ff01fe0330033003ff03ff0130003000"],
+  37: [10,14,0,0,12,"0f00090009038f03c001e000700038001c000e00c70343024002c003"],
+  38: [10,14,0,0,12,"7e00ff00c300c300630033000e001e003b03b303c301e3007f033e03"],
+  39: [2,6,2,0,10,"030303030303"],
+  40: [4,14,0,0,6,"0c0e070303030303030303070e0c"],
+  41: [4,14,0,0,6,"03070e0c0c0c0c0c0c0c0c0e0703"],
+  42: [6,10,0,2,8,"33331e0c3f3f0c1e3333"],
+  43: [10,10,0,2,12,"3000300030003000ff03ff033000300030003000"],
+  44: [4,6,0,8,6,"0c0c0c0e0703"],
+  45: [6,2,0,6,8,"3f3f"],
+  46: [2,2,0,12,6,"0303"],
+  47: [6,14,0,0,8,"30303838181c0c0c0e0607070303"],
+  48: [8,14,0,0,10,"3c7ee7c3c3c3c3c3c3c3c3e77e3c"],
+  49: [4,14,2,0,10,"0c0e0f0f0c0c0c0c0c0c0c0c0c0c"],
+  50: [8,14,0,0,10,"3c7ee7c3c0e070381c0e0703ffff"],
+  51: [8,14,0,0,10,"3c7ee7c3c0e07878e0c0c3e77e3c"],
+  52: [8,14,0,0,10,"c3c3c3c3c3c3c3ffffc0c0c0c0c0"],
+  53: [8,14,0,0,10,"7f7f030303033f7fe0c0c0e37f1c"],
+  54: [8,14,0,0,10,"3c7ec60303033b7fe7c3c3e77e3c"],
+  55: [8,14,0,0,10,"ffffc0c06060303018180c0c0606"],
+  56: [8,14,0,0,10,"3c7ee7c3c3e77e7ee7c3c3e77e3c"],
+  57: [8,14,0,0,10,"3c7ee7c3c3c3e7fedcc0c0e37f3e"],
+  58: [2,8,0,6,6,"0303000000000303"],
+  59: [4,10,0,4,6,"0c0c00000c0c0c0e0703"],
+  60: [6,10,0,2,8,"30381c0e07070e1c3830"],
+  61: [6,6,0,4,8,"3f3f00003f3f"],
+  62: [6,10,0,2,8,"03070e1c38381c0e0703"],
+  63: [8,14,0,0,10,"3c7ee7c3c0e070381c0c00000c0c"],
+  64: [10,14,0,0,12,"fc00fe0187030303e303f30333033303f303e30303000700fe00fc00"],
+  65: [8,14,0,0,10,"3c7ee7c3c3c3c3ffffc3c3c3c3c3"],
+  66: [8,14,0,0,10,"3f7fe3c3c3e37f7fe3c3c3e37f3f"],
+  67: [8,14,0,0,10,"3c7ee7c3030303030303c3e77e3c"],
+  68: [8,14,0,0,10,"3f7fe3c3c3c3c3c3c3c3c3e37f3f"],
+  69: [6,14,0,0,8,"3f3f030303031f1f030303033f3f"],
+  70: [6,14,0,0,8,"3f3f030303031f1f030303030303"],
+  71: [8,14,0,0,10,"3c7ee7c3030303f3f3c3c3e77e3c"],
+  72: [8,14,0,0,10,"c3c3c3c3c3c3ffffc3c3c3c3c3c3"],
+  73: [6,14,0,0,8,"3f3f0c0c0c0c0c0c0c0c0c0c3f3f"],
+  74: [6,14,0,0,8,"3030303030303030303030381f0f"],
+  75: [8,14,0,0,10,"c3e3733b1f0f07070f1f3b73e3c3"],
+  76: [6,14,0,0,8,"0303030303030303030303033f3f"],
+  77: [10,14,0,0,12,"03038703cf03ff037b03330303030303030303030303030303030303"],
+  78: [8,14,0,0,10,"c3c3c7c7cfcfdbdbf3f3e3e3c3c3"],
+  79: [8,14,0,0,10,"3c7ee7c3c3c3c3c3c3c3c3e77e3c"],
+  80: [8,14,0,0,10,"3f7fe3c3c3e37f3f030303030303"],
+  81: [8,14,0,0,10,"3c7ee7c3c3c3c3c3c3c3b377eedc"],
+  82: [8,14,0,0,10,"3f7fe3c3c3e37f3f0f1f3b73e3c3"],
+  83: [8,14,0,0,10,"3c7ee7c303073e7ce0c0c3e77e3c"],
+  84: [6,14,0,0,8,"3f3f0c0c0c0c0c0c0c0c0c0c0c0c"],
+  85: [8,14,0,0,10,"c3c3c3c3c3c3c3c3c3c3c3e7fedc"],
+  86: [10,14,0,0,12,"0303030303030303030303030303030303038703ce01fc0078003000"],
+  87: [11,14,0,0,12,"030603060306030603060306030603067306fb06df078f0707070306"],
+  88: [7,14,0,0,8,"63636363773e1c1c3e7763636363"],
+  89: [6,14,0,0,8,"3333333333333f1e0c0c0c0c0c0c"],
+  90: [6,14,0,0,8,"3f3f303018180c0c060603033f3f"],
+  91: [4,14,0,0,6,"0f0f030303030303030303030f0f"],
+  92: [6,14,0,0,8,"03030707060e0c0c1c1838383030"],
+  93: [4,14,0,0,6,"0f0f0c0c0c0c0c0c0c0c0c0c0f0f"],
+  94: [10,6,0,2,12,"30007800fc00ce0187030303"],
+  95: [8,14,0,0,10,"c3c3003c7ee7c3c3ffffc3c3c3c3"],
+  96: [10,14,0,0,12,"cc00cc000000fc00fe018703030303030303030303038703fe01fc00"],
+  97: [8,14,0,0,10,"666600c3c3c3c3c3c3c3c3e77e3c"],
+  98: [2,4,2,0,6,"03030303"],
+  99: [4,4,1,10,10,"0f0f0f0f"],
+  100: [4,6,0,8,12,"0f0f0c0c0303"],
+  101: [0,0,12,14,12,""],
+  102: [8,2,0,12,10,"ffff"],
+  103: [10,6,0,6,12,"010203038601cc0078003000"],
+  104: [12,2,0,6,12,"ff0fff0f"],
+  105: [8,14,0,0,10,"03070f1f3f7fffff7f3f1f0f0703"],
+  106: [0,0,6,14,6,""],
+  107: [8,8,2,0,12,"3c7ee7c3c3e77e3c"],
+  108: [0,0,10,14,10,""],
+  109: [6,6,2,4,12,"33330c0c3333"],
+  110: [8,14,0,0,10,"03060c183060c0c06030180c0603"],
+  111: [0,0,6,14,6,""],
+  112: [8,14,0,0,12,"03070f1f3f7fffff7f3f1f0f0703"],
+  113: [8,10,0,4,10,"deffe3e3ffdec0c0c0c0"],
+  114: [6,10,0,4,8,"333f1f07030303030303"],
+  115: [6,10,0,4,8,"3e3f03031f3e30303f1f"],
+  116: [6,14,0,0,8,"0c0c0c0c3f3f0c0c0c0c0c1c3830"],
+  117: [8,10,0,4,10,"c3c3c3c3c3c3c3e7fedc"],
+  118: [7,10,0,4,8,"636363636363363e1c1c"],
+  119: [11,10,0,4,12,"03060306030603060306030623067707de038c01"],
+  120: [7,9,0,5,8,"6363361c081c366363"],
+  121: [7,10,0,4,8,"636363637f7e70303f1f"],
+  122: [6,10,0,4,8,"3f3f30381c0e07033f3f"],
+};
+
+/* FONT_L glyph metrics + bitmaps (extracted from swVer0980_S.bin RAM dump).
+ * [w, h, xOff, yOff, advance, bitmapHex] per codepoint; 1bpp LSB-first, row-major.
+ * Codepoints 0x01..0x7A: VAG FIS charset lowercase at 0x01..0x1A, ASCII at 0x20..0x7A. */
+const FONT_L = {
+  1: [11,10,0,4,12,"f800fe0186030003fc03fe0307030303ff077e07"],
+  2: [10,14,0,0,12,"0300030003000300fb00ff01870303030303030303038703ff01fb00"],
+  3: [9,10,0,4,12,"fc00fe01870103000300030003008701fe01fc00"],
+  4: [10,14,0,0,12,"00030003000300037c03fe03870303030303030303038703fe037c03"],
+  5: [10,10,0,4,12,"fc00fe0187030303ff03ff0303000703fe03fc00"],
+  6: [9,14,0,0,12,"e001f8011c000c000c00ff00ff000c000c000c000c000c000c000c00"],
+  7: [10,11,0,3,12,"7c03fe03870303030303fe037c0300030303ff03fe01"],
+  8: [10,14,0,0,12,"0300030003000300fb00ff0187030303030303030303030303030303"],
+  9: [2,14,4,0,12,"0303000003030303030303030303"],
+  10: [6,14,2,0,12,"3030000030303030303030381f0f"],
+  11: [8,14,2,0,12,"03030303c3e3733b1f1f3b73e3c3"],
+  12: [2,14,4,0,12,"0303030303030303030303030303"],
+  13: [11,10,0,4,12,"de03ff0733063306330633063306330633063306"],
+  14: [10,10,0,4,12,"fb00ff0187030703030303030303030303030303"],
+  15: [10,10,0,4,12,"fc00fe01870303030303030303038703fe01fc00"],
+  16: [10,10,0,4,12,"fb00ff01830303038703ff01fb00030003000300"],
+  17: [11,10,0,1,12,"000600078003c001e00071003b001f000e000400"],
+  18: [10,2,0,10,12,"ff03ff03"],
+  19: [6,14,2,0,12,"3333333333333333333333333333"],
+  20: [10,14,0,0,12,"03030303cc00cc00fc00fc00cc00cc00fc00fc00cc00cc0003030303"],
+  21: [10,14,0,0,12,"30003000fc00fc0033033303ff03ff0333033303fc00fc0030003000"],
+  22: [10,14,0,0,12,"fc00fc003303330333033303cf03cf030303030333033303fc00fc00"],
+  23: [0,0,6,14,6,""],
+  24: [10,10,0,2,12,"30007800fc00fe01b70333033000300030003000"],
+  25: [10,10,0,2,12,"30003000300030003303b703fe01fc0078003000"],
+  26: [10,10,0,2,12,"30007000e000c001ff03ff03c001e00070003000"],
+  27: [10,10,0,2,12,"300038001c000e00ff03ff030e001c0038003000"],
+  28: [0,0,12,14,12,""],
+  29: [11,14,0,0,12,"38007000e000c001ff07ff0700000000ff07ff070e001c0038007000"],
+  30: [11,7,0,3,12,"20007000f800fc01fe03ff07ff07"],
+  31: [11,7,0,4,12,"ff07ff07fe03fc01f80070002000"],
+  32: [0,0,12,14,12,""],
+  33: [2,14,4,0,12,"0303030303030303030300000303"],
+  34: [6,6,2,0,12,"333333333333"],
+  35: [10,14,0,0,12,"cc00cc00cc00cc00ff03ff03cc00cc00ff03ff03cc00cc00cc00cc00"],
+  36: [10,14,0,0,12,"30003000fe03370033003300ff01fe0330033003b003ff0130003000"],
+  37: [10,12,0,1,12,"060009038903c601e000700038001c00ce0127022302c001"],
+  38: [11,13,0,1,12,"3e00630041004100630036001e0033066107c103e3017f033e06"],
+  39: [2,6,3,0,12,"030303030303"],
+  40: [4,14,2,0,12,"0c0e070303030303030303070e0c"],
+  41: [4,14,0,0,12,"03070e0c0c0c0c0c0c0c0c0e0703"],
+  42: [8,10,0,2,12,"c3e77e3cffff3c7ee7c3"],
+  43: [10,10,0,2,12,"3000300030003000ff03ff033000300030003000"],
+  44: [4,5,2,9,8,"0c0c0e0703"],
+  45: [10,2,0,6,12,"ff03ff03"],
+  46: [3,3,1,11,8,"070707"],
+  47: [6,14,1,0,12,"30303038181c1c0e0e0607030303"],
+  48: [10,14,0,0,12,"fc00fe018703030303030303030303030303030303038703fe01fc00"],
+  49: [5,14,2,0,12,"181c1f1f18181818181818181818"],
+  50: [10,14,0,0,12,"fc00fe018703030300038003e001f8001e00070003000300ff03ff03"],
+  51: [10,14,0,0,12,"fc00fe018703030300038003f801f8018003000303038703fe01fc00"],
+  52: [10,14,0,0,12,"c000e000f000f800dc00ce00c700c300ff03ff03c000c000c000c000"],
+  53: [10,14,0,0,12,"ff01ff010300030003000300ff00ff018003000300038303ff01fc00"],
+  54: [10,14,0,0,12,"fc01fe030703030003000300fb00ff018703030303038703fe01fc00"],
+  55: [8,14,2,0,12,"ffffc0c06060303018180c0c0606"],
+  56: [10,14,0,0,12,"fc00fe018703030303038703fe01fe018703030303038703fe01fc00"],
+  57: [10,14,0,0,12,"fc00fe0187030303030303038703fe037c03000300038303ff01fc00"],
+  58: [3,9,3,5,12,"070707000000070707"],
+  59: [5,12,2,2,12,"1c1c1c000000181c1c0e0703"],
+  60: [9,14,0,0,12,"c001e000700038001c000e00070007000e001c0038007000e000c001"],
+  61: [10,6,0,4,12,"ff03ff0300000000ff03ff03"],
+  62: [9,14,1,0,12,"07000e001c0038007000e000c001c001e000700038001c000e000700"],
+  63: [10,14,0,0,12,"fc00fe018703030300038003c001e000700030000000000030003000"],
+  64: [10,14,0,0,12,"fc00fe0187030303e303f30333033303f303e30303000700fe00fc00"],
+  65: [10,14,0,0,12,"7800fe0187030303030303030303ff03ff0303030303030303030303"],
+  66: [10,14,0,0,12,"ff00ff018303030303038303ff01ff018303030303038303ff01ff00"],
+  67: [10,14,0,0,12,"fc00fe018703030303000300030003000300030003038703fe01fc00"],
+  68: [10,14,0,0,12,"ff00ff018303030303030303030303030303030303038303ff01ff00"],
+  69: [8,14,0,0,12,"ffff030303033f3f03030303ffff"],
+  70: [8,14,0,0,12,"ffff030303033f3f030303030303"],
+  71: [10,14,0,0,12,"fc00fe0187030303030003000300c303c303030303038703fe01fc00"],
+  72: [10,14,0,0,12,"030303030303030303030303ff03ff03030303030303030303030303"],
+  73: [6,14,2,0,12,"3f3f0c0c0c0c0c0c0c0c0c0c3f3f"],
+  74: [6,14,0,0,12,"3030303030303030303030381f0f"],
+  75: [11,14,0,0,12,"03078303c301e30073003b001f001f003b007300e300c30183030307"],
+  76: [8,14,0,0,12,"030303030303030303030303ffff"],
+  77: [10,14,0,0,12,"03038703cf03ff037b03330303030303030303030303030303030303"],
+  78: [10,14,0,0,12,"03030303030307030f031f033b037303e303c3038303030303030303"],
+  79: [10,14,0,0,12,"fc00fe018703030303030303030303030303030303038703fe01fc00"],
+  80: [10,14,0,0,12,"ff00ff018303030303038303ff01ff00030003000300030003000300"],
+  81: [10,14,0,0,12,"fc00fe0187030303030303030303030303030303c302c701be037c03"],
+  82: [10,14,0,0,12,"ff00ff018303030303038303ff01ff003b007300e300c30183030303"],
+  83: [10,14,0,0,12,"fc00fe018703030303000700fe00fc018003000303038703fe01fc00"],
+  84: [10,14,0,0,12,"ff03ff03300030003000300030003000300030003000300030003000"],
+  85: [10,14,0,0,12,"030303030303030303030303030303030303030303038703fe01fc00"],
+  86: [10,14,0,0,12,"0303030303030303030303030303030303038703ce01fc0078003000"],
+  87: [10,14,0,0,12,"0303030303030303030303030303030333037b03ff03cf0387030303"],
+  88: [10,14,0,0,12,"0303030303038703ce01fc0078007800fc00ce018703030303030303"],
+  89: [10,14,0,0,12,"0303030303038703ce01fc0078003000300030003000300030003000"],
+  90: [11,14,0,0,12,"ff07ff07000600078003c001e000700038001c000e000700ff07ff07"],
+  91: [6,14,2,0,12,"3f3f030303030303030303033f3f"],
+  92: [6,14,1,0,12,"03030307060e0e1c1c1838303030"],
+  93: [6,14,0,0,12,"3f3f303030303030303030303f3f"],
+  94: [10,7,0,2,12,"30007800fc00ce01870303030102"],
+  95: [10,14,0,0,12,"cc00cc000000fc00fe01870303030303ff03ff030303030303030303"],
+  96: [10,14,0,0,12,"cc00cc000000fc00fe018703030303030303030303038703fe01fc00"],
+  97: [10,14,0,0,12,"cc00cc000000030303030303030303030303030303038703fe01fc00"],
+  98: [2,4,6,0,12,"03030303"],
+  99: [4,5,1,9,12,"0f0f0f0f0f"],
+  100: [4,6,1,8,12,"0f0f0c0e0703"],
+  101: [0,0,12,14,12,""],
+  102: [10,2,0,12,12,"ff03ff03"],
+  103: [10,6,0,6,12,"03038703ce01fc0078003000"],
+  104: [12,2,0,6,12,"ff0fff0f"],
+  105: [8,14,0,0,10,"03070f1f3f7fffff7f3f1f0f0703"],
+  106: [0,0,6,14,6,""],
+  107: [8,8,2,0,12,"3c7ee7c3c3e77e3c"],
+  108: [0,0,10,14,10,""],
+  109: [6,6,2,4,12,"33330c0c3333"],
+  110: [8,14,0,0,10,"03030c0c3030c0c030300c0c0303"],
+  111: [0,0,6,14,6,""],
+  112: [8,14,0,0,12,"03070f1f3f7fffff7f3f1f0f0703"],
+  113: [10,10,0,4,12,"7e03ff0383038303ff037e030003000300030003"],
+  114: [8,10,0,4,12,"f3ff1f0f030303030303"],
+  115: [10,10,0,4,12,"fe01ff0303030300ff00fc0300030303ff03fc01"],
+  116: [7,14,1,0,12,"0c0c0c0c7f7f0c0c0c0c0c1c7870"],
+  117: [10,10,0,4,12,"03030303030303030303030303038703fe037c03"],
+  118: [10,10,0,4,12,"030303030303030303038703ce01fc0078003000"],
+  119: [10,10,0,4,12,"030303030303030333037b03ff03cf0387030303"],
+  120: [11,10,0,4,12,"030607078e03dc01f8007000f800dc018e030707"],
+  121: [10,10,0,4,12,"0303030303030703fe03fc0300038003fc01fc00"],
+  122: [10,10,0,4,12,"ff03ff03c001e000700038001c000e00ff03ff03"],
+};
+
+let state = null;          // {schema, target, pages:[...]}
+let selected = 0;
+let exportedHeader = "";
+
+/* ---------- state helpers ---------- */
+
+function defaultState() {
+  return {
+    schema: 1,
+    target: "esp32 (CONFIG_BENCH_TEST_MODE=y at generation time)",
+    pages: [{
+      name: "Status", enabler: null,
+      rows: [
+        { label: {text:"Speed:",posX:1,posY:11,font:"S",mode:"ADD"},
+          value: {posX:24,posY:11,font:"L",mode:"ADD",len:4,format:"%- 3d C"},
+          diag: {src:"dashdiag", ch:"DASHDIAG_CH_VEHICLESPEED", timeout:2000} },
+        { label: {text:"Oil:",posX:1,posY:21,font:"S",mode:"ADD"},
+          value: {posX:24,posY:21,font:"L",mode:"ADD",len:4,format:"%- 3d C"},
+          diag: {src:"dashdiag", ch:"DASHDIAG_CH_OILPRESSURE", timeout:10000} },
+        { label: {text:"EGT:",posX:1,posY:31,font:"S",mode:"ADD"},
+          value: {posX:24,posY:31,font:"L",mode:"ADD",len:4,format:"%- 3d C"},
+          diag: {src:"dashdiag", ch:"DASHDIAG_CH_FUELLEVEL1", timeout:6000} },
+      ],
+    }],
+  };
+}
+
+function newRow() {
+  const y = 11 + 10 * Math.min(state.pages[selected].rows.length, 3);
+  const text = "Label:";
+  return {
+    label: {text: text, posX: 1, posY: y, font: "S", mode: "ADD"},
+    value: {posX: valueXFor(text, 1, "S"), posY: y, font: "L", mode: "ADD", len: 4, format: "", sample: ""},
+    diag: {src: "enginediag", ch: CH.enginediag[0], timeout: 1000},
+  };
+}
+
+function num(v, fallback) { const n = parseInt(v, 10); return isNaN(n) ? fallback : n; }
+
+/* ---------- rendering ---------- */
+
+function renderPageList() {
+  const el = document.getElementById("pageList");
+  el.innerHTML = "";
+  state.pages.forEach((page, i) => {
+    const item = document.createElement("div");
+    item.className = "pageitem" + (i === selected ? " sel" : "");
+    const special = page.enabler && !BUILTIN.includes(page.enabler)
+      || page.enabler === "DisEnabler_NavReady";
+    item.innerHTML =
+      '<div class="pname"></div>' +
+      '<div class="pmeta"></div>';
+    item.querySelector(".pname").textContent = page.name || ("Page " + i);
+    item.querySelector(".pmeta").textContent =
+      page.rows.length + " row" + (page.rows.length === 1 ? "" : "s") + " · " +
+      (page.enabler || "always");
+    item.addEventListener("click", () => { selected = i; renderAll(); });
+    el.appendChild(item);
+  });
+}
+
+function field(parent, labelText, control) {
+  const wrap = document.createElement("div");
+  const lab = document.createElement("label");
+  lab.textContent = labelText;
+  wrap.appendChild(lab);
+  wrap.appendChild(control);
+  parent.appendChild(wrap);
+  return wrap;
+}
+
+function textInput(value, onInput, width) {
+  const inp = document.createElement("input");
+  inp.type = "text";
+  inp.value = value;
+  if (width) inp.style.width = width;
+  inp.addEventListener("input", () => onInput(inp.value));
+  return inp;
+}
+
+function numInput(value, onInput) {
+  const inp = document.createElement("input");
+  inp.type = "number";
+  inp.value = value;
+  inp.addEventListener("input", () => onInput(num(inp.value, value)));
+  return inp;
+}
+
+function selectInput(options, value, onSelect) {
+  const sel = document.createElement("select");
+  options.forEach(o => {
+    const opt = document.createElement("option");
+    opt.value = o; opt.textContent = o;
+    if (o === value) opt.selected = true;
+    sel.appendChild(opt);
+  });
+  sel.addEventListener("change", () => onSelect(sel.value));
+  return sel;
+}
+
+function renderEditor() {
+  const page = state.pages[selected];
+  document.getElementById("pageName").value = page.name;
+
+  const enSel = document.getElementById("pageEnabler");
+  const custom = document.getElementById("pageEnablerCustom");
+  const current = page.enabler || "";
+  enSel.value = (current === "" || current === "DisEnabler_Always") ? ""
+              : current === "__custom__" ? "__custom__"
+              : BUILTIN.includes(current) ? current : "__custom__";
+  custom.value = (enSel.value === "__custom__") ? current : "";
+  custom.disabled = enSel.value !== "__custom__";
+
+  const rowsEl = document.getElementById("rows");
+  rowsEl.innerHTML = "";
+  page.rows.forEach((row, ri) => {
+    const card = document.createElement("div");
+    card.className = "rowcard";
+    const h = document.createElement("h3");
+    h.textContent = "Row " + ri;
+    card.appendChild(h);
+
+    const grid = document.createElement("div");
+    grid.className = "grid";
+    card.appendChild(grid);
+
+    /* label */
+    const labelTextInput = textInput(row.label.text, v => {
+      row.label.text = v;
+      row.value.posX = valueXFor(v, row.label.posX, row.label.font);
+      syncValueX(card, row);
+      refresh();
+    });
+    field(grid, "label text", labelTextInput);
+    const labelX = numInput(row.label.posX, v => {
+      row.label.posX = v;
+      row.value.posX = valueXFor(row.label.text, v, row.label.font);
+      syncValueX(card, row);
+      refresh();
+    });
+    field(grid, "label X", labelX);
+    field(grid, "label Y", numInput(row.label.posY, v => { row.label.posY = v; refresh(); }));
+    field(grid, "font", selectInput(FONTS, row.label.font, v => { row.label.font = v; renderAll(); }));
+    field(grid, "mode", selectInput(MODES, row.label.mode, v => { row.label.mode = v; renderAll(); }));
+    field(grid, "len (opt)", textInput(row.label.len ?? "", v => {
+      row.label.len = (v === "") ? null : num(v, 0); refresh(); }));
+
+    /* value */
+    const valueXWrap = document.createElement("div");
+    valueXWrap.id = "valueXAuto";
+    const valueXInput = numInput(row.value.posX, v => { row.value.posX = v; refresh(); });
+    const valueXReset = document.createElement("button");
+    valueXReset.title = "Recompute the value X from the label length";
+    valueXReset.textContent = "from label";
+    valueXReset.addEventListener("click", () => {
+      row.value.posX = valueXFor(row.label.text, row.label.posX, row.label.font);
+      valueXInput.value = row.value.posX;
+      refresh();
+    });
+    valueXWrap.appendChild(valueXInput);
+    valueXWrap.appendChild(valueXReset);
+    field(grid, "value X", valueXWrap);
+    field(grid, "value Y", numInput(row.value.posY, v => { row.value.posY = v; refresh(); }));
+    field(grid, "font", selectInput(FONTS, row.value.font, v => { row.value.font = v; renderAll(); }));
+    field(grid, "mode", selectInput(MODES, row.value.mode, v => { row.value.mode = v; renderAll(); }));
+    field(grid, "len", numInput(row.value.len, v => { row.value.len = v; refresh(); }));
+    field(grid, "format", textInput(row.value.format, v => { row.value.format = v; refresh(); }));
+
+    /* diag */
+    const srcSel = selectInput(SRCS, row.diag.src, v => {
+      row.diag.src = v;
+      row.diag.ch = CH[v][0];
+      delete row.value.sample;
+      renderAll();
+    });
+    field(grid, "diag src", srcSel);
+    const chOptions = CH[row.diag.src].concat(["__custom__"]);
+    const chSel = selectInput(chOptions, row.diag.ch, v => {
+      if (v === "__custom__") { row.diag.ch = ""; }
+      else { row.diag.ch = v; }
+      delete row.value.sample;
+      renderAll();
+    });
+    field(grid, "diag ch", chSel);
+    if (row.diag.ch && !CH[row.diag.src].includes(row.diag.ch)) {
+      const customCh = textInput(row.diag.ch, v => { row.diag.ch = v; refresh(); });
+      customCh.placeholder = "channel number";
+      field(grid, "custom ch", customCh);
+    }
+    field(grid, "timeout [ms]", numInput(row.diag.timeout, v => { row.diag.timeout = v; refresh(); }));
+    field(grid, "preview", textInput(sampleFor(row), v => {
+      row.value.sample = v;
+      renderPreview();
+      refresh();
+    }));
+
+    const tools = document.createElement("div");
+    tools.className = "toolbar full";
+    const up = document.createElement("button"); up.textContent = "\u2191";
+    up.addEventListener("click", () => { moveRow(ri, -1); });
+    const down = document.createElement("button"); down.textContent = "\u2193";
+    down.addEventListener("click", () => { moveRow(ri, 1); });
+    const del = document.createElement("button"); del.textContent = "Delete row";
+    del.className = "danger";
+    del.addEventListener("click", () => {
+      page.rows.splice(ri, 1);
+      selected = Math.min(selected, page.rows.length - 1);
+      renderAll();
+    });
+    tools.appendChild(up); tools.appendChild(down); tools.appendChild(del);
+    card.appendChild(tools);
+    rowsEl.appendChild(card);
+  });
+}
+
+/* Keep the value X input in sync with the row data after a recompute */
+function syncValueX(card, row) {
+  const input = card.querySelector("#valueXAuto input");
+  if (input) input.value = row.value.posX;
+}
+
+/* Value X from the label, calibrated against the real cluster photo
+ * (tools/cluster_benchMode.png) and the firmware font metrics (tools/fontSize.md):
+ * the value starts one FIS character (4 nav columns) after the label ends, and
+ * the label width is the sum of the real per-character advances (VAG FIS charset,
+ * a..p mapped to 0x01..0x10 like DashApp_FixASCII), not a fixed per-char width.
+ *   value X = label X + ceil(label width in nav units) + 4, clamped to the last column */
+const VALUE_X_GAP = 4;
+const VALUE_X_MAX = 31;
+
+function valueXFor(text, labelX, font) {
+  const width = labelWidthNav(text || "", font || "S");
+  return Math.min(labelX + Math.ceil(width) + VALUE_X_GAP, VALUE_X_MAX);
+}
+
+function moveRow(ri, dir) {
+  const rows = state.pages[selected].rows;
+  const j = ri + dir;
+  if (j < 0 || j >= rows.length) return;
+  [rows[ri], rows[j]] = [rows[j], rows[ri]];
+  renderAll();
+}
+
+/* The cluster scales the 64x48 nav-area protocol by 2x in both axes:
+ * the nav area becomes 128x96 display pixels and every text coordinate is
+ * doubled (x = areaX + msgX*2, y = areaY + msgY*2), while the glyphs themselves
+ * are blitted 1:1 (the ROM bitmaps are already pre-scaled 2x, h = 14 px).
+ *
+ * The preview therefore draws a 64x48 nav-unit grid; one nav unit is CELL px,
+ * one display pixel is CELL/2 px, a text at (posX, posY) lands at
+ * (posX*CELL, posY*CELL), and each glyph occupies w x h display pixels with
+ * its own per-character advance (FONT_S / FONT_L above). */
+const CELL = 10;                 // preview px per nav unit
+const PX = CELL / 2;             // preview px per display pixel
+const NAV_COLS = 64, NAV_ROWS = 48;
+
+function fixAsciiCode(c) {
+  /* DashApp_FixASCII: a..p map to the VAG FIS charset 0x01..0x10 */
+  const n = c.charCodeAt(0);
+  if (n >= 0x61 && n <= 0x70) return n - 0x60;
+  return n;
+}
+
+function glyphFor(ch, fontName) {
+  const font = fontName === "L" ? FONT_L : FONT_S;
+  return font[fixAsciiCode(ch)] || null;
+}
+
+/* Label width in nav units, using the real firmware advances */
+function labelWidthNav(text, fontName) {
+  let px = 0;
+  for (const ch of text) {
+    const g = glyphFor(ch, fontName);
+    px += g ? g[4] : 12;
+  }
+  return px / 2;
+}
+
+function drawGlyph(ctx, g, x, y, color) {
+  const [w, h, , , , hex] = g;
+  if (!hex) return;
+  const nbytes = (w + 7) >> 3;
+  ctx.fillStyle = color;
+  for (let row = 0; row < h; row++) {
+    let run = -1;
+    for (let col = 0; col <= w; col++) {
+      let lit = false;
+      if (col < w) {
+        const byte = parseInt(hex.substr((row * nbytes + (col >> 3)) * 2, 2), 16);
+        lit = ((byte >> (col & 7)) & 1) === 1;
+      }
+      if (lit && run < 0) run = col;
+      else if (!lit && run >= 0) {
+        ctx.fillRect(x + run * PX, y + row * PX, (col - run) * PX, PX);
+        run = -1;
+      }
+    }
+  }
+}
+
+function drawText(ctx, text, x, y, font) {
+  const color = font === "L" ? "#9fd0ff" : "#8b93a7";
+  let cx = x * CELL;
+  const cy = y * CELL;
+  for (const ch of text) {
+    const g = glyphFor(ch, font);
+    if (g) {
+      const [, , xo, yo, adv, hex] = g;
+      if (hex) drawGlyph(ctx, g, cx + xo * PX, cy + yo * PX, color);
+      cx += adv * PX;
+    } else {
+      cx += 6 * PX;
+    }
+  }
+}
+
+/* Example value string for the preview: an explicit per-row override first,
+ * then the channel sample table, otherwise the channel name/number itself;
+ * truncated to the row's `len` like the firmware string buffer. The per-row
+ * "preview" field edits the override. */
+function sampleFor(row) {
+  const ch = row.diag.ch || "";
+  let text;
+  if (row.value.sample) {
+    text = String(row.value.sample);
+  } else if (PREVIEW_SAMPLE[ch] !== undefined) {
+    text = PREVIEW_SAMPLE[ch];
+  } else if (ch !== "") {
+    text = String(ch);
+  } else {
+    text = "";
+  }
+  if (row.value.len && text.length > row.value.len) text = text.slice(0, row.value.len);
+  return text;
+}
+
+function renderPreview() {
+  const canvas = document.getElementById("preview");
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#10141c";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  /* nav-unit grid (1 nav unit = 2 display px) */
+  ctx.strokeStyle = "rgba(255,255,255,.05)";
+  for (let x = 0; x <= NAV_COLS; x++) {
+    ctx.beginPath(); ctx.moveTo(x * CELL, 0); ctx.lineTo(x * CELL, NAV_ROWS * CELL); ctx.stroke();
+  }
+  for (let y = 0; y <= NAV_ROWS; y++) {
+    ctx.beginPath(); ctx.moveTo(0, y * CELL); ctx.lineTo(NAV_COLS * CELL, y * CELL); ctx.stroke();
+  }
+  /* display-pixel grid (every 2 nav units) */
+  ctx.strokeStyle = "rgba(255,255,255,.09)";
+  for (let x = 0; x <= NAV_COLS; x += 2) {
+    ctx.beginPath(); ctx.moveTo(x * CELL, 0); ctx.lineTo(x * CELL, NAV_ROWS * CELL); ctx.stroke();
+  }
+  for (let y = 0; y <= NAV_ROWS; y += 2) {
+    ctx.beginPath(); ctx.moveTo(0, y * CELL); ctx.lineTo(NAV_COLS * CELL, y * CELL); ctx.stroke();
+  }
+  const page = state.pages[selected];
+  if (!page) return;
+  page.rows.forEach(row => {
+    drawText(ctx, row.label.text, row.label.posX, row.label.posY, row.label.font);
+    drawText(ctx, sampleFor(row), row.value.posX, row.value.posY, row.value.font);
+  });
+  document.getElementById("previewHint").textContent =
+    "Page " + selected + ": " + (page.name || "?") + " · " + page.rows.length + " rows";
+}
+
+function renderErrors(errors) {
+  const el = document.getElementById("errors");
+  el.innerHTML = "";
+  (errors || []).forEach(e => {
+    const li = document.createElement("li");
+    li.textContent = e;
+    el.appendChild(li);
+  });
+}
+
+let errorCache = [];
+function refresh() {
+  renderPageList();
+  renderPreview();
+  fetch("/api/validate", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({project: state}),
+  }).then(r => r.json()).then(res => { errorCache = res.errors || []; renderErrors(errorCache); })
+    .catch(() => renderErrors(["validation server unreachable"]));
+  persist();
+}
+
+function renderAll() {
+  renderPageList();
+  renderEditor();
+  renderPreview();
+  refresh();
+}
+
+/* ---------- persistence ---------- */
+
+function persist() {
+  try { localStorage.setItem("dis-project", JSON.stringify(state)); } catch (e) {}
+}
+
+function loadStored() {
+  try {
+    const raw = localStorage.getItem("dis-project");
+    if (raw) { state = JSON.parse(raw); return true; }
+  } catch (e) {}
+  return false;
+}
+
+/* ---------- wiring ---------- */
+
+document.getElementById("target").addEventListener("input", e => {
+  state.target = e.target.value; refresh();
+});
+
+document.getElementById("pageName").addEventListener("input", e => {
+  state.pages[selected].name = e.target.value; renderPageList(); refresh();
+});
+
+document.getElementById("pageEnabler").addEventListener("change", e => {
+  const page = state.pages[selected];
+  if (e.target.value === "") page.enabler = null;
+  else if (e.target.value === "__custom__") page.enabler = document.getElementById("pageEnablerCustom").value || "DisEnabler_Custom";
+  else page.enabler = e.target.value;
+  renderAll();
+});
+
+document.getElementById("pageEnablerCustom").addEventListener("input", e => {
+  const page = state.pages[selected];
+  if (page.enabler && !BUILTIN.includes(page.enabler)) {
+    page.enabler = e.target.value || "DisEnabler_Custom";
+  }
+  refresh();
+});
+
+document.getElementById("btnAddPage").addEventListener("click", () => {
+  state.pages.push({
+    name: "Page " + state.pages.length, enabler: "DisEnabler_NavReady",
+    rows: [newRow()],
+  });
+  selected = state.pages.length - 1;
+  renderAll();
+});
+
+document.getElementById("btnDelPage").addEventListener("click", () => {
+  if (state.pages.length <= 1) return;
+  state.pages.splice(selected, 1);
+  selected = Math.max(0, selected - 1);
+  renderAll();
+});
+
+document.getElementById("btnPageUp").addEventListener("click", () => {
+  if (selected === 0) return;
+  [state.pages[selected - 1], state.pages[selected]] = [state.pages[selected], state.pages[selected - 1]];
+  selected--; renderAll();
+});
+
+document.getElementById("btnPageDown").addEventListener("click", () => {
+  if (selected >= state.pages.length - 1) return;
+  [state.pages[selected + 1], state.pages[selected]] = [state.pages[selected], state.pages[selected + 1]];
+  selected++; renderAll();
+});
+
+document.getElementById("btnAddRow").addEventListener("click", () => {
+  state.pages[selected].rows.push(newRow());
+  renderAll();
+});
+
+document.getElementById("btnDefault").addEventListener("click", () => {
+  fetch("/api/default").then(r => r.json()).then(doc => {
+    state = doc; selected = 0;
+    document.getElementById("target").value = state.target;
+    renderAll();
+  });
+});
+
+const fileInput = document.getElementById("fileInput");
+document.getElementById("btnLoad").addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => {
+  const file = fileInput.files[0];
+  if (!file) return;
+  file.text().then(text => {
+    state = JSON.parse(text);
+    selected = 0;
+    document.getElementById("target").value = state.target;
+    renderAll();
+  });
+});
+
+document.getElementById("btnSave").addEventListener("click", () => {
+  download("dis_project.json", JSON.stringify(state, null, 2), "application/json");
+});
+
+document.getElementById("btnExport").addEventListener("click", () => {
+  fetch("/api/export", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({project: state}),
+  }).then(r => r.json()).then(res => {
+    if (res.errors) { renderErrors(res.errors); return; }
+    exportedHeader = res.header;
+    document.getElementById("exportPre").textContent = exportedHeader;
+    document.getElementById("exportModal").classList.add("open");
+  });
+});
+
+document.getElementById("btnCopy").addEventListener("click", () => {
+  navigator.clipboard.writeText(exportedHeader);
+});
+
+document.getElementById("btnDownload").addEventListener("click", () => {
+  download("dis_generated.h", exportedHeader, "text/x-c");
+});
+
+document.getElementById("btnClose").addEventListener("click", () => {
+  document.getElementById("exportModal").classList.remove("open");
+});
+
+function download(name, text, type) {
+  const blob = new Blob([text], {type: type});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+/* ---------- boot ---------- */
+
+if (!loadStored()) {
+  fetch("/api/default").then(r => r.json()).then(doc => {
+    state = doc;
+    document.getElementById("target").value = state.target;
+    renderAll();
+  });
+} else {
+  document.getElementById("target").value = state.target;
+  renderAll();
+}
+</script>
+</body>
+</html>

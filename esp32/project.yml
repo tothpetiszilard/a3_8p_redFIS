@@ -5,24 +5,34 @@
     - +:test/**
     - -:test/support
   :source:
-    - main/**
-    - components/**
-    - build/config/*
-    - /run/media/tothpetiszilard/Data/ESP32/esp-idf/components/freertos/FreeRTOS-Kernel/*
-    - /run/media/tothpetiszilard/Data/ESP32/esp-idf/components/freertos/FreeRTOS-Kernel/include/**
-    - /run/media/tothpetiszilard/Data/ESP32/esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/**
-    - /run/media/tothpetiszilard/Data/ESP32/esp-idf/components/freertos/FreeRTOS-Kernel/portable/*
-    - /run/media/tothpetiszilard/Data/ESP32/esp-idf/components/freertos/FreeRTOS-Kernel/portable/priv_include/*
-    - /run/media/tothpetiszilard/Data/ESP32/esp-idf/components/freertos/esp_additions/**
-    - /run/media/tothpetiszilard/Data/ESP32/esp-idf/components/soc/esp32/include/**
-    - /run/media/tothpetiszilard/Data/ESP32/esp-idf/components/xtensa/**
-    - /run/media/tothpetiszilard/Data/ESP32/esp-idf/components/esp_hw_support/include/**
-    - /run/media/tothpetiszilard/Data/ESP32/esp-idf/components/esp_common/include/**
-    - /run/media/tothpetiszilard/Data/ESP32/esp-idf/components/esp_system/include/**
-    - /run/media/tothpetiszilard/Data/ESP32/esp-idf/components/esp_rom/include/**
-    - /run/media/tothpetiszilard/Data/ESP32/esp-idf/components/heap/include/**
-    - /run/media/tothpetiszilard/Data/ESP32/esp-idf/components/newlib/platform_include/**
-    - test/support/**
+    - main
+    - components
+    - build/config
+  :include:
+    - main
+    - build/config
+    - components/bt_app
+    - components/can
+    - components/dashapp
+    - components/diag
+    - components/dis
+    - components/kwp2000
+    - components/navapp
+    - components/stalkButtons
+    - components/sysState
+    - components/vwtp
+    - test/support
+    - /Users/tothpetiszilard/Data/ESP32/esp-idf/components/freertos/FreeRTOS-Kernel/include
+    - /Users/tothpetiszilard/Data/ESP32/esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa/include
+    - /Users/tothpetiszilard/Data/ESP32/esp-idf/components/freertos/FreeRTOS-Kernel/portable/xtensa
+    - /Users/tothpetiszilard/Data/ESP32/esp-idf/components/freertos/esp_additions/include
+    - /Users/tothpetiszilard/Data/ESP32/esp-idf/components/soc/esp32/include
+    - /Users/tothpetiszilard/Data/ESP32/esp-idf/components/xtensa/include
+    - /Users/tothpetiszilard/Data/ESP32/esp-idf/components/esp_hw_support/include
+    - /Users/tothpetiszilard/Data/ESP32/esp-idf/components/esp_common/include
+    - /Users/tothpetiszilard/Data/ESP32/esp-idf/components/esp_system/include
+    - /Users/tothpetiszilard/Data/ESP32/esp-idf/components/esp_rom/include
+    - /Users/tothpetiszilard/Data/ESP32/esp-idf/components/heap/include
 #  :support:
 #    - test/support
 #  :libraries: []
@@ -47,8 +57,6 @@
   :mock_prefix: mock_
   :when_no_prototypes: :warn
   :enforce_strict_ordering: TRUE
-  :includes_h_pre_orig_header:
-    - ../<cmock_headers_includes>.h
   :plugins:
     - :ignore
     - :ignore_arg
