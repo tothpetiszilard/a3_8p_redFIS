@@ -68,8 +68,14 @@
 <body>
 <header>
   <h1>DIS Page Configurator</h1>
-  <label>Target <input type="text" id="target" style="width:340px"></label>
+  <label>Config <select id="configSel">
+    <option value="normal">Normal (enginediag)</option>
+    <option value="bench">Bench (dashdiag)</option>
+  </select></label>
+  <span id="targetInfo" class="muted" title="Firmware target (sdkconfig)">Target: esp32</span>
   <span style="flex:1"></span>
+  <a href="/fonts.html" title="Browse the cluster firmware fonts"
+     style="color:var(--accent); text-decoration:none; font-size:12px;">Font viewer</a>
   <button id="btnDefault" title="Load the stock project">Default</button>
   <button id="btnLoad" title="Load project JSON">Load JSON</button>
   <button id="btnSave" title="Download project JSON">Save JSON</button>
@@ -118,7 +124,7 @@
 <div id="exportModal">
   <div id="exportBox">
     <div class="toolbar">
-      <strong>dis_generated.h</strong>
+      <strong id="exportTitle">dis_generated.h</strong>
       <span style="flex:1"></span>
       <button id="btnCopy">Copy</button>
       <button id="btnDownload" class="primary">Download</button>
@@ -426,40 +432,39 @@ const FONT_L = {
   122: [10,10,0,4,12,"ff03ff03c001e000700038001c000e00ff03ff03"],
 };
 
-let state = null;          // {schema, target, pages:[...]}
+/* The two parallel configurations: the firmware includes dis_generated.h or
+ * dis_generated_bench.h through CONFIG_BENCH_TEST_MODE, and Dis_Init() runs
+ * EngineDiag_Init() or DashDiag_Init() accordingly, so a project may only use
+ * the diag source of its configuration. */
+const CONFIGS = {
+  normal: {benchMode: false, json: "project.json", header: "dis_generated.h", src: "enginediag"},
+  bench: {benchMode: true, json: "project_bench.json", header: "dis_generated_bench.h", src: "dashdiag"},
+};
+
+let state = null;          // {schema, target, benchMode, pages:[...]}
 let selected = 0;
 let exportedHeader = "";
+let configName = "normal";
+let targetInfo = {target: "esp32", benchMode: false, sdkconfig: "", options: {}};
 
 /* ---------- state helpers ---------- */
 
-function defaultState() {
-  return {
-    schema: 1,
-    target: "esp32 (CONFIG_BENCH_TEST_MODE=y at generation time)",
-    pages: [{
-      name: "Status", enabler: null,
-      rows: [
-        { label: {text:"Speed:",posX:1,posY:11,font:"S",mode:"ADD"},
-          value: {posX:24,posY:11,font:"L",mode:"ADD",len:4,format:"%- 3d C"},
-          diag: {src:"dashdiag", ch:"DASHDIAG_CH_VEHICLESPEED", timeout:2000} },
-        { label: {text:"Oil:",posX:1,posY:21,font:"S",mode:"ADD"},
-          value: {posX:24,posY:21,font:"L",mode:"ADD",len:4,format:"%- 3d C"},
-          diag: {src:"dashdiag", ch:"DASHDIAG_CH_OILPRESSURE", timeout:10000} },
-        { label: {text:"EGT:",posX:1,posY:31,font:"S",mode:"ADD"},
-          value: {posX:24,posY:31,font:"L",mode:"ADD",len:4,format:"%- 3d C"},
-          diag: {src:"dashdiag", ch:"DASHDIAG_CH_FUELLEVEL1", timeout:6000} },
-      ],
-    }],
-  };
+function targetNote(name) {
+  return name === "bench" ? "esp32 (CONFIG_BENCH_TEST_MODE=y)" : "esp32";
+}
+
+function fetchDefault(name) {
+  return fetch("/api/default?config=" + name).then(r => r.json());
 }
 
 function newRow() {
   const y = 11 + 10 * Math.min(state.pages[selected].rows.length, 3);
   const text = "Label:";
+  const src = CONFIGS[configName].src;
   return {
     label: {text: text, posX: 1, posY: y, font: "S", mode: "ADD"},
     value: {posX: valueXFor(text, 1, "S"), posY: y, font: "L", mode: "ADD", len: 4, format: "", sample: ""},
-    diag: {src: "enginediag", ch: CH.enginediag[0], timeout: 1000},
+    diag: {src: src, ch: CH[src][0], timeout: 1000},
   };
 }
 
@@ -595,7 +600,8 @@ function renderEditor() {
     field(grid, "format", textInput(row.value.format, v => { row.value.format = v; refresh(); }));
 
     /* diag */
-    const srcSel = selectInput(SRCS, row.diag.src, v => {
+    const cfgSrc = CONFIGS[configName].src;
+    const srcSel = selectInput(SRCS.filter(s => s === cfgSrc), row.diag.src, v => {
       row.diag.src = v;
       row.diag.ch = CH[v][0];
       delete row.value.sample;
@@ -824,22 +830,73 @@ function renderAll() {
 
 /* ---------- persistence ---------- */
 
+function storageKey() {
+  return "dis-project:" + configName;
+}
+
 function persist() {
-  try { localStorage.setItem("dis-project", JSON.stringify(state)); } catch (e) {}
+  try { localStorage.setItem(storageKey(), JSON.stringify(state)); } catch (e) {}
 }
 
 function loadStored() {
   try {
-    const raw = localStorage.getItem("dis-project");
-    if (raw) { state = JSON.parse(raw); return true; }
+    const raw = localStorage.getItem(storageKey());
+    if (raw) {
+      state = JSON.parse(raw);
+      state.benchMode = CONFIGS[configName].benchMode;
+      state.target = targetNote(configName);
+      return true;
+    }
   } catch (e) {}
   return false;
 }
 
+/* Move the pre-two-config single "dis-project" key into the matching
+ * per-config key (bench projects are recognisable by their target note). */
+function migrateLegacy() {
+  try {
+    const raw = localStorage.getItem("dis-project");
+    if (raw === null) return;
+    const doc = JSON.parse(raw);
+    const bench = !!doc.benchMode || /BENCH_TEST_MODE=y/.test(doc.target || "");
+    const key = "dis-project:" + (bench ? "bench" : "normal");
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, raw);
+    localStorage.removeItem("dis-project");
+  } catch (e) {}
+}
+
+/* ---------- target display ---------- */
+
+function renderTarget() {
+  const el = document.getElementById("targetInfo");
+  const active = targetInfo.benchMode === CONFIGS[configName].benchMode;
+  el.textContent = "Target: " + targetInfo.target + (active ? " · active in firmware" : "");
+  el.title = targetInfo.sdkconfig
+    ? "sdkconfig: " + targetInfo.sdkconfig
+    : "sdkconfig not found (set DIS_SDKCONFIG)";
+}
+
+/* ---------- config switching ---------- */
+
+function bootConfig(name) {
+  configName = name;
+  document.getElementById("configSel").value = name;
+  renderTarget();
+  if (loadStored()) {
+    renderAll();
+    return;
+  }
+  fetchDefault(name).then(doc => { state = doc; renderAll(); });
+}
+
 /* ---------- wiring ---------- */
 
-document.getElementById("target").addEventListener("input", e => {
-  state.target = e.target.value; refresh();
+document.getElementById("configSel").addEventListener("change", e => {
+  const name = e.target.value;
+  if (name === configName) return;
+  persist();
+  selected = 0;
+  bootConfig(name);
 });
 
 document.getElementById("pageName").addEventListener("input", e => {
@@ -896,9 +953,8 @@ document.getElementById("btnAddRow").addEventListener("click", () => {
 });
 
 document.getElementById("btnDefault").addEventListener("click", () => {
-  fetch("/api/default").then(r => r.json()).then(doc => {
+  fetchDefault(configName).then(doc => {
     state = doc; selected = 0;
-    document.getElementById("target").value = state.target;
     renderAll();
   });
 });
@@ -909,15 +965,22 @@ fileInput.addEventListener("change", () => {
   const file = fileInput.files[0];
   if (!file) return;
   file.text().then(text => {
-    state = JSON.parse(text);
+    const doc = JSON.parse(text);
+    /* the project's benchMode decides which configuration it belongs to */
+    persist();
+    configName = doc.benchMode ? "bench" : "normal";
+    document.getElementById("configSel").value = configName;
+    state = doc;
+    state.benchMode = CONFIGS[configName].benchMode;
+    state.target = targetNote(configName);
     selected = 0;
-    document.getElementById("target").value = state.target;
+    renderTarget();
     renderAll();
   });
 });
 
 document.getElementById("btnSave").addEventListener("click", () => {
-  download("dis_project.json", JSON.stringify(state, null, 2), "application/json");
+  download(CONFIGS[configName].json, JSON.stringify(state, null, 2), "application/json");
 });
 
 document.getElementById("btnExport").addEventListener("click", () => {
@@ -927,6 +990,7 @@ document.getElementById("btnExport").addEventListener("click", () => {
   }).then(r => r.json()).then(res => {
     if (res.errors) { renderErrors(res.errors); return; }
     exportedHeader = res.header;
+    document.getElementById("exportTitle").textContent = CONFIGS[configName].header;
     document.getElementById("exportPre").textContent = exportedHeader;
     document.getElementById("exportModal").classList.add("open");
   });
@@ -937,7 +1001,7 @@ document.getElementById("btnCopy").addEventListener("click", () => {
 });
 
 document.getElementById("btnDownload").addEventListener("click", () => {
-  download("dis_generated.h", exportedHeader, "text/x-c");
+  download(CONFIGS[configName].header, exportedHeader, "text/x-c");
 });
 
 document.getElementById("btnClose").addEventListener("click", () => {
@@ -955,16 +1019,15 @@ function download(name, text, type) {
 
 /* ---------- boot ---------- */
 
-if (!loadStored()) {
-  fetch("/api/default").then(r => r.json()).then(doc => {
-    state = doc;
-    document.getElementById("target").value = state.target;
-    renderAll();
-  });
-} else {
-  document.getElementById("target").value = state.target;
-  renderAll();
-}
+migrateLegacy();
+
+fetch("/api/target").then(r => r.json()).then(info => {
+  targetInfo = info;
+  /* start on the configuration the firmware is built with */
+  bootConfig(info.benchMode ? "bench" : "normal");
+}).catch(() => {
+  bootConfig("normal");
+});
 </script>
 </body>
 </html>

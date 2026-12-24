@@ -8,6 +8,8 @@ from dis_configurator.model import (
     BUILTIN_ENABLERS,
     DIAG_CHANNELS,
     Project,
+    config_files,
+    target_for,
     validate,
 )
 
@@ -25,7 +27,7 @@ BANNER = """\
  * Regenerate with the PC-side configurator:
  *   python3 -m dis_configurator.cli serve
  * or from a project file:
- *   python3 -m dis_configurator.cli export project.json -o dis_generated.h
+ *   python3 -m dis_configurator.cli export {project} -o {header}
  *
  * Target: {target}
  * ========================================================================= */"""
@@ -105,8 +107,11 @@ def render(project: Project) -> str:
     if errors:
         raise ValueError("invalid project: " + "; ".join(errors))
 
+    project_file, header = config_files(project.bench_mode)
+    target = project.target or target_for(project.bench_mode)
+
     lines: List[str] = []
-    lines += BANNER.format(target=project.target).split("\n")
+    lines += BANNER.format(project=project_file, header=header, target=target).split("\n")
     lines.append("")
     lines.append("#ifndef DIS_GENERATED_H_")
     lines.append("#define DIS_GENERATED_H_")

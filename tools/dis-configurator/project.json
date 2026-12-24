@@ -1,14 +1,15 @@
 {
-  "schema": 1,
-  "target": "esp32 (CONFIG_BENCH_TEST_MODE=y at generation time)",
+  "schema": 2,
+  "target": "esp32",
+  "benchMode": false,
   "pages": [
     {
-      "name": "Status",
+      "name": "Engine temperatures",
       "enabler": null,
       "rows": [
         {
           "label": {
-            "text": "Speed:",
+            "text": "IAT:",
             "posX": 1,
             "posY": 11,
             "font": "S",
@@ -23,8 +24,8 @@
             "format": "%- 3d C"
           },
           "diag": {
-            "src": "dashdiag",
-            "ch": "DASHDIAG_CH_VEHICLESPEED",
+            "src": "enginediag",
+            "ch": "ENGINEDIAG_CH_IATTEMP7",
             "timeout": 2000
           }
         },
@@ -45,8 +46,8 @@
             "format": "%- 3d C"
           },
           "diag": {
-            "src": "dashdiag",
-            "ch": "DASHDIAG_CH_OILPRESSURE",
+            "src": "enginediag",
+            "ch": "ENGINEDIAG_CH_OILTEMP",
             "timeout": 10000
           }
         },
@@ -67,8 +68,8 @@
             "format": "%- 3d C"
           },
           "diag": {
-            "src": "dashdiag",
-            "ch": "DASHDIAG_CH_FUELLEVEL1",
+            "src": "enginediag",
+            "ch": "ENGINEDIAG_CH_EGTEMP74",
             "timeout": 6000
           }
         }

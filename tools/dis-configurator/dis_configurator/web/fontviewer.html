@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cluster Font Viewer</title>
+<style>
+  :root {
+    --bg: #1e2129; --panel: #262a35; --panel2: #2e3340; --line: #3a4050;
+    --text: #dce1ec; --dim: #8b93a7; --accent: #4f8ef7; --ok: #3fb27f;
+    --err: #e5534b; --warn: #dab44e; --mono: "SF Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { display: flex; gap: 10px; align-items: center; padding: 10px 14px;
+           background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0 10px 0 0; }
+  header a { color: var(--accent); text-decoration: none; font-size: 12px; }
+  .layout { display: grid; grid-template-columns: 380px 1fr; gap: 12px; padding: 12px;
+            align-items: start; }
+  .col { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  .col h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--dim);
+            margin: 2px 0 10px; }
+  label { color: var(--dim); font-size: 11px; }
+  select, input, button { background: var(--panel2); color: var(--text); border: 1px solid var(--line);
+           border-radius: 5px; padding: 5px 8px; font: inherit; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  .field { margin-bottom: 10px; }
+  .field label { display: block; margin-bottom: 3px; }
+  .field select, .field input { width: 100%; }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .toolbar { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+  .glyphbox { border: 1px solid var(--line); border-radius: 6px; background: #10141c;
+              padding: 12px; min-height: 180px; display: flex; flex-direction: column;
+              align-items: center; justify-content: center; gap: 10px; }
+  .glyphbox canvas { image-rendering: pixelated; }
+  .meta { font-family: var(--mono); font-size: 11px; color: var(--dim);
+          display: grid; grid-template-columns: repeat(2, auto); gap: 2px 18px; }
+  .meta b { color: var(--text); font-weight: 600; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
+  .chip { font-family: var(--mono); font-size: 11px; padding: 3px 7px; border-radius: 5px;
+          border: 1px solid var(--line); background: var(--panel2); color: var(--dim);
+          cursor: pointer; }
+  .chip:hover { border-color: var(--accent); color: var(--text); }
+  .chip.on { border-color: var(--accent); color: var(--text); background: var(--panel); }
+  .chip.absent { opacity: .35; }
+  .hint { color: var(--dim); font-size: 11px; margin-top: 8px; }
+  #fontInfo { color: var(--dim); font-size: 11px; margin: 4px 0 0; }
+  #loadError { color: var(--err); font-size: 12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cluster Font Viewer</h1>
+  <span id="fontInfo"></span>
+  <span style="flex:1"></span>
+  <a href="/">&larr; back to the page configurator</a>
+</header>
+
+<div class="layout">
+  <div class="col">
+    <h2>Font</h2>
+    <div class="field">
+      <label for="fontSel">Font (nav protocol selector)</label>
+      <select id="fontSel"></select>
+    </div>
+    <div id="loadError"></div>
+    <div class="field">
+      <label for="charInput">Character</label>
+      <input type="text" id="charInput" maxlength="1" placeholder="type a character" autocomplete="off">
+    </div>
+    <div class="field">
+      <label for="codeInput">Codepoint (hex)</label>
+      <input type="text" id="codeInput" placeholder="e.g. 41 or 0x41" autocomplete="off">
+    </div>
+    <div class="row2">
+      <div class="field">
+        <label for="zoomInput">Zoom</label>
+        <select id="zoomInput">
+          <option value="4">4x</option>
+          <option value="8">8x</option>
+          <option value="12" selected>12x</option>
+          <option value="16">16x</option>
+          <option value="24">24x</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="colorInput">Pixel color</label>
+        <select id="colorInput">
+          <option value="glyph" selected>glyph color</option>
+          <option value="white">white</option>
+          <option value="blue">nav blue</option>
+        </select>
+      </div>
+    </div>
+    <div class="field">
+      <label><input type="checkbox" id="gridInput" style="width:auto; vertical-align:middle">
+        show pixel grid</label>
+    </div>
+    <div class="toolbar">
+      <button id="prevBtn" title="previous codepoint">&larr;</button>
+      <button id="nextBtn" title="next codepoint">&rarr;</button>
+      <button id="absentBtn" title="jump to the next absent codepoint">skip absent</button>
+    </div>
+    <div class="chips" id="chips"></div>
+  </div>
+
+  <div class="col">
+    <h2>Glyph</h2>
+    <div class="glyphbox">
+      <canvas id="glyph" width="320" height="180"></canvas>
+      <div class="meta" id="meta"></div>
+    </div>
+    <p class="hint">
+      The bitmaps are the raw firmware glyph data (1bpp, LSB-first, row-major) of
+      <code>swVer0980_S.bin</code>, blitted 1:1 exactly like the cluster blitter.
+      Glyphs with <code>w/h = 0</code> are blank/space cells. The VAG fonts (L, S,
+      sp) use the VAG charset: lowercase letters live at <code>0x01..0x1A</code>
+      and <code>0x65</code> is the nav space.
+    </p>
+  </div>
+</div>
+
+<script>
+"use strict";
+
+let DATA = null;
+let current = { font: 1, code: 0x30 };
+
+const $ = id => document.getElementById(id);
+
+function chipText(code) {
+  if (code === 0x65) return "65 (nav sp)";
+  if (code >= 0x20 && code < 0x7f) {
+    const c = String.fromCharCode(code);
+    return code + " " + (c === " " ? "' '" : c);
+  }
+  return "0x" + code.toString(16).padStart(2, "0");
+}
+
+function codeFromInput(text) {
+  const t = text.trim();
+  if (!t) return null;
+  if (t.length === 1) return t.charCodeAt(0);
+  const n = parseInt(t.replace(/^0x/i, ""), 16);
+  if (isNaN(n) || n < 0 || n > 0xff) return null;
+  return n;
+}
+
+function activeFont() {
+  return DATA.fonts.find(f => f.selector === current.font);
+}
+
+function renderChips() {
+  const font = activeFont();
+  const box = $("chips");
+  box.innerHTML = "";
+  for (let code = 0; code < 256; code++) {
+    const chip = document.createElement("span");
+    chip.className = "chip" + (font.glyphs[code] ? "" : " absent") +
+      (code === current.code ? " on" : "");
+    chip.textContent = chipText(code);
+    chip.addEventListener("click", () => { current.code = code; renderAll(); });
+    box.appendChild(chip);
+  }
+}
+
+function render() {
+  const font = activeFont();
+  const glyph = font.glyphs[current.code];
+  const zoom = parseInt($("zoomInput").value, 10);
+  const colorMode = $("colorInput").value;
+  const showGrid = $("gridInput").checked;
+
+  const canvas = $("glyph");
+  const ctx = canvas.getContext("2d");
+  const W = 320, H = 180;
+  ctx.fillStyle = "#10141c";
+  ctx.fillRect(0, 0, W, H);
+
+  const meta = [];
+  if (glyph) {
+    meta.push(["code", current.code + " / 0x" + current.code.toString(16).padStart(2, "0")]);
+    meta.push(["char", chipText(current.code)]);
+    meta.push(["w x h", glyph.w + " x " + glyph.h]);
+    meta.push(["xOff, yOff", glyph.xo + ", " + glyph.yo]);
+    meta.push(["advance", glyph.adv]);
+    meta.push(["bitmap", ((glyph.w + 7) >> 3) * glyph.h + " bytes"]);
+
+    if (glyph.w > 0 && glyph.h > 0) {
+      const gw = glyph.w * zoom, gh = glyph.h * zoom;
+      canvas.width = Math.max(W, gw + 40);
+      canvas.height = Math.max(H, gh + 40);
+      const ox = Math.floor((canvas.width - gw) / 2);
+      const oy = Math.floor((canvas.height - gh) / 2);
+      const color = colorMode === "white" ? "#ffffff"
+        : colorMode === "blue" ? "#9fd0ff" : "#e5534b";
+      const nbytes = (glyph.w + 7) >> 3;
+      ctx.fillStyle = color;
+      for (let row = 0; row < glyph.h; row++) {
+        for (let col = 0; col < glyph.w; col++) {
+          const byte = parseInt(glyph.hex.substr((row * nbytes + (col >> 3)) * 2, 2), 16);
+          if (((byte >> (col & 7)) & 1) === 1) {
+            ctx.fillRect(ox + col * zoom, oy + row * zoom, zoom, zoom);
+          }
+        }
+      }
+      if (showGrid) {
+        ctx.strokeStyle = "rgba(255,255,255,.14)";
+        for (let x = 0; x <= glyph.w; x++) {
+          ctx.beginPath();
+          ctx.moveTo(ox + x * zoom, oy);
+          ctx.lineTo(ox + x * zoom, oy + gh);
+          ctx.stroke();
+        }
+        for (let y = 0; y <= glyph.h; y++) {
+          ctx.beginPath();
+          ctx.moveTo(ox, oy + y * zoom);
+          ctx.lineTo(ox + gw, oy + y * zoom);
+          ctx.stroke();
+        }
+      }
+    }
+  } else {
+    canvas.width = W;
+    canvas.height = H;
+    meta.push(["code", current.code + " / 0x" + current.code.toString(16).padStart(2, "0")]);
+    meta.push(["char", chipText(current.code)]);
+    meta.push(["glyph", "absent (off_tbl = 0xFFFF)"]);
+  }
+  $("meta").innerHTML = meta.map(([k, v]) => "<span>" + k + "</span><b>" + v + "</b>").join("");
+  $("fontInfo").textContent = "selector " + font.selector + " → font " + font.fontId +
+    " (" + font.name + ") · " + Object.keys(font.glyphs).length + " glyphs";
+}
+
+function renderAll() {
+  renderChips();
+  render();
+  $("charInput").value = current.code >= 0x20 && current.code < 0x7f
+    ? String.fromCharCode(current.code) : "";
+  $("codeInput").value = "0x" + current.code.toString(16).padStart(2, "0");
+}
+
+function setFont(selector) {
+  current.font = selector;
+  renderAll();
+}
+
+$("fontSel").addEventListener("change", e => setFont(parseInt(e.target.value, 10)));
+
+$("charInput").addEventListener("input", e => {
+  const code = codeFromInput(e.target.value);
+  if (code !== null) { current.code = code; renderChips(); render(); }
+});
+
+$("codeInput").addEventListener("input", e => {
+  const code = codeFromInput(e.target.value);
+  if (code !== null) { current.code = code; renderChips(); render(); }
+});
+
+$("zoomInput").addEventListener("change", render);
+$("colorInput").addEventListener("change", render);
+$("gridInput").addEventListener("change", render);
+
+$("prevBtn").addEventListener("click", () => {
+  current.code = (current.code + 255) % 256; renderAll();
+});
+$("nextBtn").addEventListener("click", () => {
+  current.code = (current.code + 1) % 256; renderAll();
+});
+$("absentBtn").addEventListener("click", () => {
+  const font = activeFont();
+  let code = current.code;
+  for (let i = 0; i < 256; i++) {
+    code = (code + 1) % 256;
+    if (!font.glyphs[code]) { current.code = code; renderAll(); return; }
+  }
+});
+
+fetch("/api/fonts.json").then(r => r.json()).then(doc => {
+  DATA = doc;
+  const sel = $("fontSel");
+  doc.fonts.forEach(f => {
+    const opt = document.createElement("option");
+    opt.value = f.selector;
+    opt.textContent = "selector " + f.selector + " · " + f.name + " — " + f.description;
+    sel.appendChild(opt);
+  });
+  sel.value = String(current.font);
+  renderAll();
+}).catch(err => {
+  $("loadError").textContent = "failed to load /api/fonts.json: " + err;
+});
+</script>
+</body>
+</html>

@@ -100,6 +100,17 @@ class TestDefault(unittest.TestCase):
         document = json.loads(stdout.getvalue())
         project = Project.from_dict(document)
         self.assertEqual([], validate(project))
+        self.assertFalse(project.bench_mode)
+
+    def test_default_bench_config(self):
+        stdout = io.StringIO()
+        with redirect_stdout(stdout):
+            code = main(["default", "--config", "bench"])
+        self.assertEqual(0, code)
+        document = json.loads(stdout.getvalue())
+        project = Project.from_dict(document)
+        self.assertEqual([], validate(project))
+        self.assertTrue(project.bench_mode)
 
 
 if __name__ == "__main__":

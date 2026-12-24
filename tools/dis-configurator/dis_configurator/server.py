@@ -3,10 +3,17 @@
     python3 -m dis_configurator.cli serve --port 8224
 
 Endpoints:
-    GET  /              editor page
-    GET  /api/default   stock project JSON
-    POST /api/validate  {"project": ...} -> {"errors": [...]}
-    POST /api/export    {"project": ...} -> {"header": "..."} or {"errors": [...]}
+    GET  /                editor page
+    GET  /fonts.html      cluster font viewer page
+    GET  /api/fonts.json  every nav-protocol font extracted from the firmware
+    GET  /api/target      firmware Kconfig state (target, bench mode, options)
+    GET  /api/default     stock project JSON (?config=normal|bench)
+    POST /api/validate    {"project": ...} -> {"errors": [...]}
+    POST /api/export      {"project": ...} -> {"header": "..."} or {"errors": [...]}
+
+The firmware Kconfig state (esp32/sdkconfig) is read once at startup: it is
+the target note of the generated headers and decides which configuration is
+active in the firmware (CONFIG_BENCH_TEST_MODE).
 """
 
 from __future__ import annotations
@@ -15,11 +22,49 @@ import json
 import os
 import socketserver
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 from dis_configurator.model import Project, default_project, validate
 from dis_configurator.generate import render
+from dis_configurator.kconfig import FirmwareConfig, firmware_config
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+
+_fonts_cache = None
+_fonts_error = None
+
+_config_cache = None
+
+
+def firmware_cfg() -> FirmwareConfig:
+    """Read and cache the firmware Kconfig state (one shot per process)."""
+    global _config_cache
+    if _config_cache is None:
+        _config_cache = firmware_config()
+    return _config_cache
+
+
+def target_payload() -> dict:
+    cfg = firmware_cfg()
+    return {
+        "target": cfg.target,
+        "benchMode": cfg.bench_mode,
+        "sdkconfig": cfg.sdkconfig,
+        "options": cfg.interesting(),
+    }
+
+
+def fonts_payload() -> dict:
+    """Extract and cache the firmware font tables (one shot per process)."""
+    global _fonts_cache, _fonts_error
+    if _fonts_cache is None and _fonts_error is None:
+        try:
+            from dis_configurator.fonts import fonts_json
+
+            _fonts_cache = fonts_json()
+        except OSError as exc:
+            _fonts_error = str(exc)
+    return _fonts_cache
 
 
 class ConfiguratorServer(ThreadingHTTPServer):
@@ -51,10 +96,33 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, json.dumps(payload).encode("utf-8"), "application/json")
 
     def do_GET(self) -> None:
-        if self.path == "/api/default":
-            self._send_json(200, default_project().to_dict())
+        url = urlparse(self.path)
+        if url.path == "/api/target":
+            self._send_json(200, target_payload())
             return
-        if self.path == "/" or self.path == "/index.html":
+        if url.path == "/api/default":
+            query = parse_qs(url.query)
+            config = (query.get("config") or [""])[0]
+            if config == "bench":
+                bench_mode = True
+            elif config == "normal":
+                bench_mode = False
+            else:
+                bench_mode = firmware_cfg().bench_mode
+            self._send_json(200, default_project(bench_mode=bench_mode).to_dict())
+            return
+        if url.path == "/api/fonts.json":
+            payload = fonts_payload()
+            if payload is None:
+                self._send_json(500, {"errors": [_fonts_error or "font extraction failed"]})
+                return
+            self._send_json(200, payload)
+            return
+        if url.path in ("/fonts.html", "/fonts"):
+            with open(os.path.join(WEB_DIR, "fontviewer.html"), "rb") as handle:
+                self._send(200, handle.read(), "text/html; charset=utf-8")
+            return
+        if url.path == "/" or url.path == "/index.html":
             with open(os.path.join(WEB_DIR, "index.html"), "rb") as handle:
                 self._send(200, handle.read(), "text/html; charset=utf-8")
             return
@@ -94,8 +162,13 @@ def make_server(host: str = "127.0.0.1", port: int = 8224) -> ConfiguratorServer
 
 
 def serve(host: str = "127.0.0.1", port: int = 8224) -> None:
+    cfg = firmware_cfg()
     server = make_server(host, port)
     print(f"DIS configurator GUI: http://{host}:{port}/")
+    if cfg.sdkconfig:
+        print(f"Target: {cfg.target}  ({cfg.sdkconfig})")
+    else:
+        print("Target: esp32  (sdkconfig not found, set DIS_SDKCONFIG)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

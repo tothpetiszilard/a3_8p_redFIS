@@ -24,16 +24,18 @@ You may select "FIS-Control" in your RNS-E custom firmware in this case, and Red
 Default state is enabled, since my car has a navigation with custom firmware and "FIS-Control" option enabled.
 
 ## DIS page configurator
-The DIS pages (constant label + decoded diag value per row) are compile-time configuration: a generated page table (`esp32/components/dis/dis_generated.h`) walked by the `dis` core. Each page can carry an *enabler* function - a `bool (void)` deciding whether the page is reachable at runtime - so "special" pages (e.g. gated on the RNS-E connection or on an application condition) appear and disappear automatically.
+The DIS pages (constant label + decoded diag value per row) are compile-time configuration: a generated page table (`esp32/components/dis/dis_generated.h` or `dis_generated_bench.h`) walked by the `dis` core. Each page can carry an *enabler* function - a `bool (void)` deciding whether the page is reachable at runtime - so "special" pages (e.g. gated on the RNS-E connection or on an application condition) appear and disappear automatically.
 
-The graphical configurator runs on the PC and generates that header:
+There are two parallel configurations, selected by the firmware Kconfig option `CONFIG_BENCH_TEST_MODE` (`Dis_Init()` then runs `DashDiag_Init()` or `EngineDiag_Init()` accordingly, so a page table may only use the diag source of its configuration): the **normal** configuration (`project.json` -> `dis_generated.h`, enginediag rows) and the **bench** configuration (`project_bench.json` -> `dis_generated_bench.h`, dashdiag rows). `dis_cfg.h` includes the matching header through the macro.
+
+The graphical configurator runs on the PC and generates those headers:
 
 ```sh
 cd tools/dis-configurator
 python3 -m dis_configurator.cli serve   # open http://127.0.0.1:8224/
 ```
 
-Edit pages/rows/enablers in the browser (with live dash preview), then export `dis_generated.h` back into `esp32/components/dis/`. The CLI can export/validate project files headlessly as well - see `tools/dis-configurator/README.md`.
+Edit pages/rows/enablers in the browser (with live dash preview), pick the configuration to edit (Normal / Bench - the target is read from the firmware `sdkconfig` at server startup), then export the matching header back into `esp32/components/dis/`. The CLI can export/validate project files headlessly as well - see `tools/dis-configurator/README.md`.
 
 <i>Brave volunteers are warmly welcomed for testing... :)</i>
 

@@ -12,17 +12,24 @@ from dis_configurator.model import (
 )
 from dis_configurator.generate import render
 
-FIRMWARE_HEADER = os.path.normpath(os.path.join(
+FIRMWARE_DIR = os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)),
-    "..", "..", "..", "esp32", "components", "dis", "dis_generated.h",
+    "..", "..", "..", "esp32", "components", "dis",
 ))
+FIRMWARE_HEADER = os.path.join(FIRMWARE_DIR, "dis_generated.h")
+FIRMWARE_BENCH_HEADER = os.path.join(FIRMWARE_DIR, "dis_generated_bench.h")
 
 
-class TestBundledHeader(unittest.TestCase):
-    def test_default_project_matches_bundled_header(self):
+class TestBundledHeaders(unittest.TestCase):
+    def test_normal_header_matches_default_project(self):
         with open(FIRMWARE_HEADER, "r", encoding="utf-8") as handle:
             bundled = handle.read()
         self.assertEqual(bundled, render(default_project()))
+
+    def test_bench_header_matches_bench_default_project(self):
+        with open(FIRMWARE_BENCH_HEADER, "r", encoding="utf-8") as handle:
+            bundled = handle.read()
+        self.assertEqual(bundled, render(default_project(bench_mode=True)))
 
 
 class TestRenderStructure(unittest.TestCase):
@@ -40,6 +47,18 @@ class TestRenderStructure(unittest.TestCase):
         header = render(project)
         self.assertIn(" * Target: esp32 (my target note)", header)
 
+    def test_banner_names_the_config_files(self):
+        header = render(default_project())
+        self.assertIn("export project.json -o dis_generated.h", header)
+        bench = render(default_project(bench_mode=True))
+        self.assertIn("export project_bench.json -o dis_generated_bench.h", bench)
+
+    def test_empty_target_falls_back_to_config_target(self):
+        project = default_project(bench_mode=True)
+        project.target = ""
+        header = render(project)
+        self.assertIn(" * Target: esp32 (CONFIG_BENCH_TEST_MODE=y)", header)
+
     def test_deterministic(self):
         self.assertEqual(render(default_project()), render(default_project()))
 
@@ -48,7 +67,7 @@ class TestRenderStructure(unittest.TestCase):
         self.assertIn(".rowCount = 3u,", header)
 
     def test_named_channels(self):
-        header = render(default_project())
+        header = render(default_project(bench_mode=True))
         self.assertIn(".ch = DASHDIAG_CH_VEHICLESPEED,", header)
         self.assertIn(".ch = DASHDIAG_CH_OILPRESSURE,", header)
         self.assertIn(".ch = DASHDIAG_CH_FUELLEVEL1,", header)

@@ -2,7 +2,9 @@
 
     python3 -m dis_configurator.cli export project.json -o dis_generated.h
     python3 -m dis_configurator.cli validate project.json
-    python3 -m dis_configurator.cli default
+    python3 -m dis_configurator.cli default [--config normal|bench]
+    python3 -m dis_configurator.cli target
+    python3 -m dis_configurator.cli fonts [--bin path/to/firmwareDump.bin]
     python3 -m dis_configurator.cli serve [--port 8224]
 """
 
@@ -60,7 +62,24 @@ def cmd_validate(args: argparse.Namespace) -> int:
 
 
 def cmd_default(args: argparse.Namespace) -> int:
-    print(default_project().to_json())
+    print(default_project(bench_mode=(args.config == "bench")).to_json())
+    return 0
+
+
+def cmd_target(args: argparse.Namespace) -> int:
+    from dis_configurator.kconfig import firmware_config
+
+    cfg = firmware_config(args.sdkconfig)
+    if not cfg.sdkconfig:
+        print(
+            "error: sdkconfig not found (set DIS_SDKCONFIG or pass --sdkconfig)",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"sdkconfig: {cfg.sdkconfig}")
+    print(f"target: {cfg.target}")
+    for key, value in cfg.interesting().items():
+        print(f"  {key} = {value!r}")
     return 0
 
 
@@ -68,6 +87,17 @@ def cmd_serve(args: argparse.Namespace) -> int:
     from dis_configurator.server import serve
 
     serve(host=args.host, port=args.port)
+    return 0
+
+
+def cmd_fonts(args: argparse.Namespace) -> int:
+    from dis_configurator.fonts import summary
+
+    try:
+        print(summary())
+    except OSError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 
@@ -86,7 +116,25 @@ def build_parser() -> argparse.ArgumentParser:
     validate_parser.set_defaults(func=cmd_validate)
 
     default_parser = sub.add_parser("default", help="print the stock project JSON")
+    default_parser.add_argument(
+        "--config",
+        choices=["normal", "bench"],
+        default="normal",
+        help="which configuration's stock project to print",
+    )
     default_parser.set_defaults(func=cmd_default)
+
+    target_parser = sub.add_parser("target", help="print the firmware Kconfig state")
+    target_parser.add_argument(
+        "--sdkconfig",
+        default=None,
+        help="sdkconfig path (default: DIS_SDKCONFIG or the discovered esp32/sdkconfig)",
+    )
+    target_parser.set_defaults(func=cmd_target)
+
+    fonts_parser = sub.add_parser("fonts", help="summarize the firmware nav fonts")
+    fonts_parser.add_argument("--bin", default=None, help="firmware image path (default: env DIS_FIRMWARE_BIN or the known Ghidra copy)")
+    fonts_parser.set_defaults(func=cmd_fonts)
 
     serve_parser = sub.add_parser("serve", help="run the graphical configurator GUI")
     serve_parser.add_argument("--host", default="127.0.0.1")

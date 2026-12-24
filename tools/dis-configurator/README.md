@@ -1,7 +1,8 @@
 # DIS Page Configurator
 
 PC-side tool that generates the compile-time page configuration
-(`esp32/components/dis/dis_generated.h`) of the ESP32 `dis` component.
+(`esp32/components/dis/dis_generated.h` / `dis_generated_bench.h`) of the
+ESP32 `dis` component.
 
 The firmware side is fully declarative: the `dis` core walks a generated page
 table, each page has a variable number of rows (constant label + decoded diag
@@ -9,6 +10,25 @@ value) and an optional *enabler* function deciding whether the page is
 reachable at runtime. Special pages are simply pages whose enabler returns
 false in some operating conditions (e.g. a trip computer that only appears
 once the engine is warm, or a page gated on the RNS-E connection).
+
+There are **two parallel configurations**, selected by the firmware Kconfig
+option `CONFIG_BENCH_TEST_MODE` (which `Dis_Init()` turns into
+`DashDiag_Init()` or `EngineDiag_Init()`):
+
+| Config | Project JSON | Generated header | Diag source |
+|---|---|---|---|
+| normal | `project.json` | `dis_generated.h` | `enginediag` (Engine ECU via KWP) |
+| bench | `project_bench.json` | `dis_generated_bench.h` | `dashdiag` (dashboard channels) |
+
+`dis_cfg.h` includes the matching header through the macro:
+
+```c
+#if (1 == CONFIG_BENCH_TEST_MODE)
+#include "dis_generated_bench.h"
+#else
+#include "dis_generated.h"
+#endif
+```
 
 ## Usage
 
@@ -19,31 +39,70 @@ cd tools/dis-configurator
 python3 -m dis_configurator.cli serve
 # -> http://127.0.0.1:8224/
 
-# render the header from a project file
-python3 -m dis_configurator.cli export project.json -o ../../esp32/components/dis/dis_generated.h
+# render the headers from the project files
+python3 -m dis_configurator.cli export project.json \
+    -o ../../esp32/components/dis/dis_generated.h
+python3 -m dis_configurator.cli export project_bench.json \
+    -o ../../esp32/components/dis/dis_generated_bench.h
 
-# verify the shipped header is up to date
+# verify the shipped headers are up to date
 python3 -m dis_configurator.cli export project.json \
     -o ../../esp32/components/dis/dis_generated.h --check
+python3 -m dis_configurator.cli export project_bench.json \
+    -o ../../esp32/components/dis/dis_generated_bench.h --check
 
 # validate a project file
 python3 -m dis_configurator.cli validate project.json
 
-# print the stock project JSON
-python3 -m dis_configurator.cli default
+# print the stock project JSON of one configuration
+python3 -m dis_configurator.cli default [--config normal|bench]
+
+# print the firmware Kconfig state the server reads at startup
+python3 -m dis_configurator.cli target [--sdkconfig path]
+
+# summarize the firmware nav fonts (descriptor/blob addresses, glyph counts)
+python3 -m dis_configurator.cli fonts [--bin path/to/firmwareDump.bin]
 ```
 
 The GUI edits the project in the browser; the authoritative generator is the
 Python package (`dis_configurator/generate.py`), so CLI and GUI always produce
-byte-identical headers. `project.json` round-trips through the GUI (Save/Load
-JSON) and through `localStorage`.
+byte-identical headers. The header carries a **Config** selector
+(Normal / Bench): each configuration has its own project state (persisted
+separately in `localStorage`), its own JSON file name (`project.json` /
+`project_bench.json`) and its own header name (`dis_generated.h` /
+`dis_generated_bench.h`) for Save/Load JSON and Export.
+
+## Target and bench mode
+
+`Dis_Init()` inits exactly one diagnostic source at compile time:
+
+```c
+#if (1 == CONFIG_BENCH_TEST_MODE)
+    DashDiag_Init();      // bench: dashdiag channels only
+#else
+    EngineDiag_Init();    // normal: engine ECU channels only
+#endif
+```
+
+so a project must not mix the two sources — a `dashdiag` row in a normal
+build (or an `enginediag` row in a bench build) reads from a source whose
+`..._Init()` never runs. Validation enforces this from the project's
+`benchMode` flag, and the GUI restricts the diag source dropdown to the
+selected configuration's source.
+
+The **target** is read from the firmware Kconfig state at server startup
+(`esp32/sdkconfig`, or `DIS_SDKCONFIG`): the GUI shows it next to the config
+selector (marking which configuration is active in the firmware), and the
+generated banner records it. `python3 -m dis_configurator.cli target` prints
+the same state on the command line.
 
 ## Project document
 
 ```json
 {
-  "schema": 1,
-  "target": "esp32 (CONFIG_BENCH_TEST_MODE=y at generation time)",
+  "schema": 2,
+  "target": "esp32 (CONFIG_BENCH_TEST_MODE=y)",
+  "benchMode": true,
   "pages": [
     {
       "name": "Status",
@@ -60,16 +119,44 @@ JSON) and through `localStorage`.
 }
 ```
 
+- `benchMode`: which configuration the project belongs to (`false` -> normal /
+  `project.json` / `dis_generated.h` / enginediag rows; `true` -> bench /
+  `project_bench.json` / `dis_generated_bench.h` / dashdiag rows). It also
+  decides which diag sources validate and which header the export names.
+- `target`: the firmware target note of the generated banner; the server and
+  the GUI derive it from the Kconfig state (schema 1 files without
+  `benchMode` load as normal).
 - `enabler`: `null` or `DisEnabler_Always` -> always reachable;
   `DisEnabler_NavReady` -> built-in enabler gated on the NavApp connection
-  (Kconfig `DIS_ENABLER_NAV_READY`); any other identifier references a
+  (Kconfig `DIS_ENABLER_NAV_READY`); any other identifier references an
   application-provided `bool (void)` function (the generated header declares
   it `extern`).
 - `diag.src`: `enginediag` (Engine ECU via KWP) or `dashdiag` (dashboard
-  channels, bench mode).
+  channels, bench mode) -- only the source of the project's configuration is
+  valid.
 - `diag.ch`: channel enum name of the selected source, or a raw number.
 - `label.len` defaults to the text length; `value.format` is the placeholder
   template of the value cell (the decoder overwrites it at runtime).
+
+## Font viewer
+
+The configurator server also serves a font browser for the cluster's
+nav-protocol fonts (`/fonts.html`, linked from the editor header, or directly
+`http://127.0.0.1:8224/fonts.html`):
+
+- Every font reachable through the nav protocol `0x57` text-draw command is
+  listed in the selector dropdown: **L** (selector 0, font 4), **S**
+  (selector 1, font 3), **sp** (selector 2, drawing tiles) and **ascii**
+  (selector 3, fixed-pitch ASCII + Latin-1).
+- Pick a codepoint (text box, hex box, or the codepoint chips), zoom and pixel
+  color; the glyph is blitted 1:1 from the raw firmware bitmap (1bpp,
+  LSB-first, row-major) exactly like the cluster blitter.
+- Data comes from `/api/fonts.json`, which extracts the four font descriptors
+  (table at `0x7AF2C`, stride `0x28`) from the firmware image with
+  `dis_configurator/fonts.py`; the image path is the `DIS_FIRMWARE_BIN` env
+  var, `--bin`, or the known Ghidra copy of `swVer0980_S.bin`.
+- `python3 -m dis_configurator.cli fonts` prints the same extraction summary
+  on the command line.
 
 ## Value X from the label width
 
@@ -129,7 +216,9 @@ cd tools/dis-configurator
 python3 -m unittest discover -s tests -t .
 ```
 
-The suite covers the model, validation, the C generator (including escaping,
-enabler emission and channel mapping), the CLI and the HTTP endpoints of the
-GUI server, plus a consistency test pinning the shipped
-`dis_generated.h` to `render(default_project())`.
+The suite covers the model, validation (including the bench-mode diag source
+rules), the Kconfig reader, the C generator (including escaping, enabler
+emission and channel mapping), the CLI and the HTTP endpoints of the GUI
+server (including the font viewer endpoints), plus consistency tests pinning
+the shipped headers to `render(default_project())` and
+`render(default_project(bench_mode=True))`.

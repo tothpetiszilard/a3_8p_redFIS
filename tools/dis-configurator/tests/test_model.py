@@ -1,8 +1,10 @@
 import unittest
 
 from dis_configurator.model import (
+    BENCH_TARGET,
     DASHDIAG_CHANNELS,
     ENGINEDIAG_CHANNELS,
+    NORMAL_TARGET,
     Page,
     Project,
     default_project,
@@ -25,6 +27,61 @@ class TestDefaultProject(unittest.TestCase):
         self.assertEqual(1, len(project.pages))
         self.assertEqual(3, len(project.pages[0].rows))
         self.assertIsNone(project.pages[0].enabler)
+
+    def test_default_normal_is_enginediag(self):
+        project = default_project()
+        self.assertFalse(project.bench_mode)
+        self.assertEqual(NORMAL_TARGET, project.target)
+        self.assertTrue(
+            all(row.diag.src == "enginediag" for row in project.pages[0].rows)
+        )
+
+    def test_default_bench_is_dashdiag(self):
+        project = default_project(bench_mode=True)
+        self.assertTrue(project.bench_mode)
+        self.assertEqual(BENCH_TARGET, project.target)
+        self.assertEqual([], validate(project))
+        self.assertTrue(
+            all(row.diag.src == "dashdiag" for row in project.pages[0].rows)
+        )
+
+    def test_bench_mode_roundtrip(self):
+        project = default_project(bench_mode=True)
+        restored = Project.from_json(project.to_json())
+        self.assertTrue(restored.bench_mode)
+        self.assertEqual(project.to_dict(), restored.to_dict())
+
+
+class TestBenchModeValidation(unittest.TestCase):
+    """Dis_Init() inits exactly one diag source, so a project may only use
+    the source of its configuration (no mixed enginediag/dashdiag pages)."""
+
+    def test_enginediag_row_in_bench_mode(self):
+        project = default_project(bench_mode=True)
+        project.pages[0].rows[0].diag.src = "enginediag"
+        project.pages[0].rows[0].diag.ch = "ENGINEDIAG_CH_IATTEMP7"
+        errors = validate(project)
+        self.assertTrue(any("EngineDiag_Init" in e for e in errors))
+
+    def test_dashdiag_row_in_normal_mode(self):
+        project = default_project()
+        project.pages[0].rows[0].diag.src = "dashdiag"
+        project.pages[0].rows[0].diag.ch = "DASHDIAG_CH_VEHICLESPEED"
+        errors = validate(project)
+        self.assertTrue(any("DashDiag_Init" in e for e in errors))
+
+    def test_mixed_project_rejected(self):
+        project = default_project()
+        bench_row = default_project(bench_mode=True).pages[0].rows[0]
+        project.pages[0].rows.append(bench_row)
+        errors = validate(project)
+        self.assertTrue(any("'dashdiag'" in e for e in errors))
+
+    def test_matching_source_accepted(self):
+        project = default_project(bench_mode=True)
+        project.pages[0].rows[0].diag.src = "dashdiag"
+        project.pages[0].rows[0].diag.ch = "DASHDIAG_CH_VEHICLESPEED"
+        self.assertEqual([], validate(project))
 
 
 class TestValidation(unittest.TestCase):

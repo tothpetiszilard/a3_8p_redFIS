@@ -4,8 +4,9 @@ The project is a plain JSON document consumed and produced by the CLI and the
 web GUI::
 
     {
-      "schema": 1,
-      "target": "esp32 (CONFIG_BENCH_TEST_MODE=y at generation time)",
+      "schema": 2,
+      "target": "esp32 (CONFIG_BENCH_TEST_MODE=y)",
+      "benchMode": true,
       "pages": [
         {
           "name": "Status",
@@ -24,6 +25,15 @@ web GUI::
       ]
     }
 
+``benchMode`` selects which of the two parallel configurations the project
+belongs to: ``false`` -> the normal configuration (``project.json`` ->
+``dis_generated.h``, enginediag rows), ``true`` -> the bench configuration
+(``project_bench.json`` -> ``dis_generated_bench.h``, dashdiag rows). The
+firmware includes the matching header through ``CONFIG_BENCH_TEST_MODE``.
+
+``target`` is the firmware target note of the generated banner; the server
+derives it from the firmware Kconfig state (``dis_configurator.kconfig``).
+
 An enabler is the name of a ``bool (void)`` function deciding page
 availability at runtime: ``null`` (or ``DisEnabler_Always``) means the page is
 always reachable, any other identifier references a built-in or application
@@ -36,9 +46,28 @@ import re
 from dataclasses import dataclass
 from typing import List, Optional
 
-SCHEMA = 1
+SCHEMA = 2
 
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+# firmware target notes (banner) of the two parallel configurations
+NORMAL_TARGET = "esp32"
+BENCH_TARGET = "esp32 (CONFIG_BENCH_TEST_MODE=y)"
+
+# bench_mode -> (project JSON file, generated header) of the configuration
+CONFIG_FILES = {
+    False: ("project.json", "dis_generated.h"),
+    True: ("project_bench.json", "dis_generated_bench.h"),
+}
+
+
+def target_for(bench_mode: bool) -> str:
+    return BENCH_TARGET if bench_mode else NORMAL_TARGET
+
+
+def config_files(bench_mode: bool):
+    return CONFIG_FILES[bool(bench_mode)]
+
 
 ENGINEDIAG_CHANNELS = (
     "ENGINEDIAG_CH_COOLANTTEMP1",
@@ -217,19 +246,26 @@ class Page:
 @dataclass
 class Project:
     pages: List[Page] = None  # type: ignore
-    target: str = "esp32"
+    target: str = NORMAL_TARGET
+    bench_mode: bool = False
 
     def to_dict(self) -> dict:
         return {
             "schema": SCHEMA,
             "target": self.target,
+            "benchMode": self.bench_mode,
             "pages": [page.to_dict() for page in self.pages],
         }
 
     @staticmethod
     def from_dict(data: dict) -> "Project":
         pages = [Page.from_dict(page) for page in data.get("pages", [])]
-        return Project(pages=pages, target=str(data.get("target", "esp32")))
+        bench_mode = bool(data.get("benchMode", False))
+        return Project(
+            pages=pages,
+            target=str(data.get("target", target_for(bench_mode))),
+            bench_mode=bench_mode,
+        )
 
     @staticmethod
     def from_json(text: str) -> "Project":
@@ -307,6 +343,23 @@ def validate(project: Project) -> List[str]:
                             f"{rprefix}.diag.ch: {diag.ch!r} is neither a known channel "
                             f"nor an integer"
                         )
+            # Dis_Init() inits exactly one diag source (dis.c): bench mode runs
+            # DashDiag_Init() only, normal mode EngineDiag_Init() only, so a
+            # project must not mix the two sources.
+            allowed_src = "dashdiag" if project.bench_mode else "enginediag"
+            if diag.src != allowed_src:
+                if project.bench_mode:
+                    errors.append(
+                        f"{rprefix}.diag.src: {diag.src!r} is not available in bench mode "
+                        f"(CONFIG_BENCH_TEST_MODE=y: Dis_Init() calls DashDiag_Init() only, "
+                        f"EngineDiag_Init() never runs)"
+                    )
+                else:
+                    errors.append(
+                        f"{rprefix}.diag.src: {diag.src!r} is not available without bench "
+                        f"mode (CONFIG_BENCH_TEST_MODE=n: Dis_Init() calls EngineDiag_Init() "
+                        f"only, DashDiag_Init() never runs)"
+                    )
             _check_uint(errors, f"{rprefix}.diag.timeout", diag.timeout, 0, 65535)
 
     return errors
@@ -318,26 +371,51 @@ def validate_or_raise(project: Project) -> None:
         raise DisConfigError("; ".join(errors))
 
 
-def default_project() -> Project:
-    """The stock project shipped with the firmware (bench status page)."""
-    rows = [
-        Row(
-            label=Label(text="Speed:", posY=11),
-            value=Value(posY=11, format="%- 3d C"),
-            diag=Diag(src="dashdiag", ch="DASHDIAG_CH_VEHICLESPEED", timeout=2000),
-        ),
-        Row(
-            label=Label(text="Oil:", posY=21),
-            value=Value(posY=21, format="%- 3d C"),
-            diag=Diag(src="dashdiag", ch="DASHDIAG_CH_OILPRESSURE", timeout=10000),
-        ),
-        Row(
-            label=Label(text="EGT:", posY=31),
-            value=Value(posY=31, format="%- 3d C"),
-            diag=Diag(src="dashdiag", ch="DASHDIAG_CH_FUELLEVEL1", timeout=6000),
-        ),
-    ]
+def default_project(bench_mode: bool = False) -> Project:
+    """The stock project of one configuration (bench status page).
+
+    ``bench_mode=False`` -> the normal configuration (enginediag rows,
+    ``project.json`` / ``dis_generated.h``); ``bench_mode=True`` -> the bench
+    configuration (dashdiag rows, ``project_bench.json`` /
+    ``dis_generated_bench.h``)."""
+    if bench_mode:
+        rows = [
+            Row(
+                label=Label(text="Speed:", posY=11),
+                value=Value(posY=11, format="%- 3d C"),
+                diag=Diag(src="dashdiag", ch="DASHDIAG_CH_VEHICLESPEED", timeout=2000),
+            ),
+            Row(
+                label=Label(text="Oil:", posY=21),
+                value=Value(posY=21, format="%- 3d C"),
+                diag=Diag(src="dashdiag", ch="DASHDIAG_CH_OILPRESSURE", timeout=10000),
+            ),
+            Row(
+                label=Label(text="EGT:", posY=31),
+                value=Value(posY=31, format="%- 3d C"),
+                diag=Diag(src="dashdiag", ch="DASHDIAG_CH_FUELLEVEL1", timeout=6000),
+            ),
+        ]
+    else:
+        rows = [
+            Row(
+                label=Label(text="IAT:", posY=11),
+                value=Value(posY=11, format="%- 3d C"),
+                diag=Diag(src="enginediag", ch="ENGINEDIAG_CH_IATTEMP7", timeout=2000),
+            ),
+            Row(
+                label=Label(text="Oil:", posY=21),
+                value=Value(posY=21, format="%- 3d C"),
+                diag=Diag(src="enginediag", ch="ENGINEDIAG_CH_OILTEMP", timeout=10000),
+            ),
+            Row(
+                label=Label(text="EGT:", posY=31),
+                value=Value(posY=31, format="%- 3d C"),
+                diag=Diag(src="enginediag", ch="ENGINEDIAG_CH_EGTEMP74", timeout=6000),
+            ),
+        ]
     return Project(
         pages=[Page(name="Status", enabler=None, rows=rows)],
-        target="esp32 (CONFIG_BENCH_TEST_MODE=y at generation time)",
+        target=target_for(bench_mode),
+        bench_mode=bench_mode,
     )

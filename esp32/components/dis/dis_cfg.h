@@ -1,9 +1,19 @@
 /* DIS page configuration types and compile-time hooks.
  *
- * The page table itself lives in dis_generated.h, produced by the PC-side
- * configurator (tools/dis-configurator):
+ * The page table itself lives in the generated headers, produced by the
+ * PC-side configurator (tools/dis-configurator):
+ *
+ *   dis_generated.h        -- normal configuration (enginediag rows),
+ *                             from project.json
+ *   dis_generated_bench.h  -- bench configuration (dashdiag rows),
+ *                             from project_bench.json
+ *
+ * CONFIG_BENCH_TEST_MODE selects which one is included (Dis_Init() runs
+ * DashDiag_Init() or EngineDiag_Init() accordingly, so the two configurations
+ * never mix diag sources):
  *
  *   python3 -m dis_configurator.cli export project.json -o components/dis/dis_generated.h
+ *   python3 -m dis_configurator.cli export project_bench.json -o components/dis/dis_generated_bench.h
  *
  * Every compile-time hook below can be overridden per translation unit before
  * this header is included (unit tests use this to swap the page table or to
@@ -72,7 +82,11 @@ typedef struct
     const DisRowType *const rows;
 } DisPageType;
 
+#if (1 == CONFIG_BENCH_TEST_MODE)
+#include "dis_generated_bench.h"
+#else
 #include "dis_generated.h"
+#endif //CONFIG_BENCH_TEST_MODE
 
 #ifndef DIS_CFG_PAGE_TABLE
 #define DIS_CFG_PAGE_TABLE disPages

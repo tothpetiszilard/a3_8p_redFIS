@@ -3,9 +3,9 @@
  * Regenerate with the PC-side configurator:
  *   python3 -m dis_configurator.cli serve
  * or from a project file:
- *   python3 -m dis_configurator.cli export project.json -o dis_generated.h
+ *   python3 -m dis_configurator.cli export project_bench.json -o dis_generated_bench.h
  *
- * Target: esp32 (CONFIG_BENCH_TEST_MODE=y at generation time)
+ * Target: esp32 (CONFIG_BENCH_TEST_MODE=y)
  * ========================================================================= */
 
 #ifndef DIS_GENERATED_H_
@@ -26,7 +26,7 @@ static const DisRowType disRows0[] =
         .value =
         {
             .mode = DASHAPP_ADD,
-            .posX = 31u,
+            .posX = 24u,
             .posY = 11u,
             .string = "%- 3d C",
             .len = 4u,
@@ -52,7 +52,7 @@ static const DisRowType disRows0[] =
         .value =
         {
             .mode = DASHAPP_ADD,
-            .posX = 31u,
+            .posX = 24u,
             .posY = 21u,
             .string = "%- 3d C",
             .len = 4u,
@@ -78,7 +78,7 @@ static const DisRowType disRows0[] =
         .value =
         {
             .mode = DASHAPP_ADD,
-            .posX = 31u,
+            .posX = 24u,
             .posY = 31u,
             .string = "%- 3d C",
             .len = 4u,

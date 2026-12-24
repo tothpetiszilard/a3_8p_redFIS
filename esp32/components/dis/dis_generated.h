@@ -5,7 +5,7 @@
  * or from a project file:
  *   python3 -m dis_configurator.cli export project.json -o dis_generated.h
  *
- * Target: esp32 (CONFIG_BENCH_TEST_MODE=y at generation time)
+ * Target: esp32
  * ========================================================================= */
 
 #ifndef DIS_GENERATED_H_
@@ -96,7 +96,7 @@ static const DisRowType disRows0[] =
 static const DisPageType disPages[] =
 {
     {
-        .name = "Engine temperatures",
+        .name = "Status",
         .enable = NULL,
         .rowCount = 3u,
         .rows = disRows0,
