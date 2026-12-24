@@ -3526,6 +3526,10 @@ CONFIG_WL_SECTOR_SIZE=4096
 # CONFIG_DIS_STALKBUTTON_RESET_EXIT_ENTER is not set
 # default:
 CONFIG_DIS_NAV_ROUTING=y
+# default:
+# CONFIG_DIS_NAV_WRAP is not set
+# default:
+CONFIG_DIS_ENABLER_NAV_READY=y
 # end of Driver Information System Configuration
 
 #

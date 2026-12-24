@@ -18,7 +18,7 @@ typedef struct
 static portMUX_TYPE dashDiagMux = portMUX_INITIALIZER_UNLOCKED;
 static DashDiag_ChannelType channels[DASHDIAG_CH_MAX];
 
-const uint8_t ChIdxToDid[DASHDIAG_CH_MAX] = 
+static const uint8_t ChIdxToDid[DASHDIAG_CH_MAX] = 
 {
     [DASHDIAG_CH_VEHICLESPEED] = 1u,
     [DASHDIAG_CH_ENGINESPEED] = 1u,
@@ -27,7 +27,7 @@ const uint8_t ChIdxToDid[DASHDIAG_CH_MAX] =
     [DASHDIAG_CH_FUELLEVEL1] = 26u,
     [DASHDIAG_CH_FUELLEVEL2] = 26u,
 };
-const uint8_t ChIdxToDidOffset[DASHDIAG_CH_MAX] = 
+static const uint8_t ChIdxToDidOffset[DASHDIAG_CH_MAX] = 
 {
     [DASHDIAG_CH_VEHICLESPEED] = 0u,
     [DASHDIAG_CH_ENGINESPEED] = 1u,

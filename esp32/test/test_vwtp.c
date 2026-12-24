@@ -396,10 +396,12 @@ void test_VwTp_Receive_A0(void)
 void test_VwTp_Receive_SF(void)
 {
     VwTp_ChannelType * chPtr= NULL;
-    uint8_t msgRx[5] = 
+    uint8_t msgRx[5] =
     {
         0x10, 0x00, 0x02, 0x10, 0x89
     };
+    /* The nav routing channel asks the app (NavApp) whether it may deliver */
+    NavApp_GetRxStatus_IgnoreAndReturn(NAVAPP_OK);
     for (uint32_t i = 0;i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0]));i++ )
     {
         chPtr = &vwtp_channels[i];
@@ -503,6 +505,8 @@ void test_VwTp_Receive_ACK_SeqMismatch(void)
         chPtr->txOffset = 7;
         chPtr->peerIpsTicks = 2u;
         chPtr->txDelayTicks = 0u;
+        chPtr->txBlockCnt = 1u;
+        chPtr->txRetryCnt = 0u;
         VwTp_Receive(chPtr->cfg.rxId,sizeof(msgRx),msgRx);
         TEST_ASSERT_EQUAL(2u, chPtr->seqCntTx);
         TEST_ASSERT_EQUAL(2u, chPtr->ackSeqCntTx);
@@ -516,7 +520,7 @@ void test_VwTp_Receive_ACK_SeqMismatch(void)
 void test_VwTp_Receive_ACK_SeqMismatch_PartialRewind(void)
 {
     VwTp_ChannelType * chPtr= NULL;
-    uint8_t msgRx[1] = 
+    uint8_t msgRx[1] =
     {
         0xB2u
     };
@@ -529,6 +533,8 @@ void test_VwTp_Receive_ACK_SeqMismatch_PartialRewind(void)
         chPtr->txOffset = 14;
         chPtr->peerIpsTicks = 2u;
         chPtr->txDelayTicks = 0u;
+        chPtr->txBlockCnt = 2u;
+        chPtr->txRetryCnt = 0u;
         VwTp_Receive(chPtr->cfg.rxId,sizeof(msgRx),msgRx);
         TEST_ASSERT_EQUAL(2u, chPtr->seqCntTx);
         TEST_ASSERT_EQUAL(2u, chPtr->ackSeqCntTx);
@@ -554,6 +560,8 @@ void test_VwTp_Receive_ACK_SeqMismatch_CurrentFrameAndWrap(void)
         chPtr->txOffset = 7;
         chPtr->peerIpsTicks = 2u;
         chPtr->txDelayTicks = 0u;
+        chPtr->txBlockCnt = 1u;
+        chPtr->txRetryCnt = 0u;
         VwTp_Receive(chPtr->cfg.rxId,sizeof(msgRxSame),msgRxSame);
         TEST_ASSERT_EQUAL(2u, chPtr->seqCntTx);
         TEST_ASSERT_EQUAL(2u, chPtr->ackSeqCntTx);
@@ -567,11 +575,75 @@ void test_VwTp_Receive_ACK_SeqMismatch_CurrentFrameAndWrap(void)
         chPtr->txOffset = 14;
         chPtr->peerIpsTicks = 2u;
         chPtr->txDelayTicks = 0u;
+        chPtr->txBlockCnt = 1u;
+        chPtr->txRetryCnt = 0u;
         VwTp_Receive(chPtr->cfg.rxId,sizeof(msgRxWrap),msgRxWrap);
         TEST_ASSERT_EQUAL(0xFu, chPtr->seqCntTx);
         TEST_ASSERT_EQUAL(0xFu, chPtr->ackSeqCntTx);
         TEST_ASSERT_EQUAL(7u, chPtr->txOffset);
         TEST_ASSERT_EQUAL(VWTP_WAIT, chPtr->txState);
+    }
+}
+
+void test_VwTp_Receive_ACK_SeqMismatch_StaleAckIgnored(void)
+{
+    /* The referenced sequence lies outside the current block: stale ACK, no rewind */
+    VwTp_ChannelType * chPtr= NULL;
+    uint8_t msgRx[1] =
+    {
+        0xB2u
+    };
+    for (uint32_t i = 0;i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0]));i++ )
+    {
+        chPtr = &vwtp_channels[i];
+        chPtr->txState = VWTP_ACK;
+        chPtr->seqCntTx = 0x3u;
+        chPtr->ackSeqCntTx = 0u;
+        chPtr->txSize = 10;
+        chPtr->txOffset = 7;
+        chPtr->peerIpsTicks = 2u;
+        chPtr->txDelayTicks = 0u;
+        chPtr->txBlockCnt = 0u;
+        chPtr->txRetryCnt = 0u;
+        VwTp_Receive(chPtr->cfg.rxId,sizeof(msgRx),msgRx);
+        TEST_ASSERT_EQUAL(0x3u, chPtr->seqCntTx);
+        TEST_ASSERT_EQUAL(0u, chPtr->ackSeqCntTx);
+        TEST_ASSERT_EQUAL(10u, chPtr->txSize);
+        TEST_ASSERT_EQUAL(7u, chPtr->txOffset);
+        TEST_ASSERT_EQUAL(VWTP_ACK, chPtr->txState);
+    }
+}
+
+void test_VwTp_Receive_ACK_SeqMismatch_RetriesExhaustedCloses(void)
+{
+    /* Retry budget exhausted: the channel is torn down instead of rewound */
+    VwTp_ChannelType * chPtr= NULL;
+    uint8_t msgRx[1] =
+    {
+        0xB2u
+    };
+    DashApp_TxConfirmation_Ignore();
+    Kwp_TxConfirmation_Ignore();
+    NavApp_TxConfirmation_Ignore();
+    for (uint32_t i = 0;i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0]));i++ )
+    {
+        chPtr = &vwtp_channels[i];
+        chPtr->txState = VWTP_ACK;
+        chPtr->seqCntTx = 0x3u;
+        chPtr->txSize = 10;
+        chPtr->txOffset = 7;
+        chPtr->peerIpsTicks = 2u;
+        chPtr->txDelayTicks = 0u;
+        chPtr->txBlockCnt = 1u;
+        chPtr->txRetryCnt = VWTP_MAX_TX_RETRIES;
+        Can_Write_ExpectAndReturn((uint16_t)chPtr->cfg.txId, 1u, NULL, CAN_OK);
+        Can_Write_IgnoreArg_dataPtr();
+        VwTp_Receive(chPtr->cfg.rxId,sizeof(msgRx),msgRx);
+        TEST_ASSERT_EQUAL(0u, chPtr->seqCntTx);
+        TEST_ASSERT_EQUAL(0u, chPtr->ackSeqCntTx);
+        TEST_ASSERT_EQUAL(0u, chPtr->txBlockCnt);
+        TEST_ASSERT_EQUAL(0u, chPtr->txRetryCnt);
+        TEST_ASSERT_EQUAL(VWTP_CONNECT, chPtr->txState);
     }
 }
 
@@ -587,6 +659,7 @@ void test_VwTp_Receive_ACK_NotReady(void)
     {
         chPtr = &vwtp_channels[i];
         chPtr->txState = VWTP_ACK;
+        chPtr->rxState = VWTP_IDLE;
         chPtr->seqCntTx = 0x3u;
         chPtr->txSize = 10;
         chPtr->txOffset = 7;
@@ -616,6 +689,7 @@ void test_VwTp_Receive_Close(void)
     for (uint32_t i = 0;i < (sizeof(vwtp_channels)/sizeof(vwtp_channels[0]));i++ )
     {
         chPtr = &vwtp_channels[i];
+        chPtr->txState = VWTP_WAIT;
         Can_Write_ExpectAndReturn(chPtr->cfg.txId,(uint8_t)1u,(uint8_t *)NULL,(uint8_t)CAN_OK);
         Can_Write_IgnoreArg_dataPtr();
         if (NULL != chPtr->cfg.txConfirmation)

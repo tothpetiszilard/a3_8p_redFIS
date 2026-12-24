@@ -1,0 +1,79 @@
+{
+  "schema": 2,
+  "target": "esp32",
+  "benchMode": false,
+  "pages": [
+    {
+      "name": "Engine temperatures",
+      "enabler": null,
+      "rows": [
+        {
+          "label": {
+            "text": "IAT:",
+            "posX": 1,
+            "posY": 11,
+            "font": "S",
+            "mode": "ADD"
+          },
+          "value": {
+            "posX": 24,
+            "posY": 11,
+            "font": "L",
+            "mode": "ADD",
+            "len": 4,
+            "format": "%- 3d C"
+          },
+          "diag": {
+            "src": "enginediag",
+            "ch": "ENGINEDIAG_CH_IATTEMP7",
+            "timeout": 2000
+          }
+        },
+        {
+          "label": {
+            "text": "Oil:",
+            "posX": 1,
+            "posY": 21,
+            "font": "S",
+            "mode": "ADD"
+          },
+          "value": {
+            "posX": 24,
+            "posY": 21,
+            "font": "L",
+            "mode": "ADD",
+            "len": 4,
+            "format": "%- 3d C"
+          },
+          "diag": {
+            "src": "enginediag",
+            "ch": "ENGINEDIAG_CH_OILTEMP",
+            "timeout": 10000
+          }
+        },
+        {
+          "label": {
+            "text": "EGT:",
+            "posX": 1,
+            "posY": 31,
+            "font": "S",
+            "mode": "ADD"
+          },
+          "value": {
+            "posX": 24,
+            "posY": 31,
+            "font": "L",
+            "mode": "ADD",
+            "len": 4,
+            "format": "%- 3d C"
+          },
+          "diag": {
+            "src": "enginediag",
+            "ch": "ENGINEDIAG_CH_EGTEMP74",
+            "timeout": 6000
+          }
+        }
+      ]
+    }
+  ]
+}
