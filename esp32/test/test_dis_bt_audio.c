@@ -49,6 +49,8 @@ static const DisPageType disBtTestPages[] =
 #include "dis_decode.c"
 
 static DashApp_ReturnType dashStatus;
+static NavApp_ReturnType navStatus;
+static NavApp_ReturnType navPauseStatus;
 static StalkButtons_Type buttons;
 static BtApp_MetadataType mockMeta;
 static DashApp_ContentType printed[8];
@@ -105,7 +107,7 @@ static DashApp_ReturnType DashApp_ClearScreen_Callback(int cmock_num_calls)
 static NavApp_ReturnType NavApp_Pause_Callback(int cmock_num_calls)
 {
     (void)cmock_num_calls;
-    return NAVAPP_OK;
+    return navPauseStatus;
 }
 
 static NavApp_ReturnType NavApp_Continue_Callback(int cmock_num_calls)
@@ -117,10 +119,16 @@ static NavApp_ReturnType NavApp_Continue_Callback(int cmock_num_calls)
 static NavApp_ReturnType NavApp_GetStatus_Callback(int cmock_num_calls)
 {
     (void)cmock_num_calls;
-    return NAVAPP_OK;
+    return navStatus;
 }
 
 static Diag_ReturnType DashDiag_Init_Callback(int cmock_num_calls)
+{
+    (void)cmock_num_calls;
+    return DIAG_OK;
+}
+
+static Diag_ReturnType EngineDiag_Init_Callback(int cmock_num_calls)
 {
     (void)cmock_num_calls;
     return DIAG_OK;
@@ -140,6 +148,8 @@ static Diag_ReturnType DashDiag_GetChData_Callback(const DashDiag_ChannelIdType 
 void setUp(void)
 {
     dashStatus = DASHAPP_OK;
+    navStatus = NAVAPP_OK;
+    navPauseStatus = NAVAPP_OK;
     buttons = STALKBUTTONS_NOEVENT;
     memset(&mockMeta, 0, sizeof(mockMeta));
     memset(printed, 0, sizeof(printed));
@@ -156,6 +166,7 @@ void setUp(void)
     NavApp_Continue_Stub(NavApp_Continue_Callback);
     NavApp_GetStatus_Stub(NavApp_GetStatus_Callback);
     DashDiag_Init_Stub(DashDiag_Init_Callback);
+    EngineDiag_Init_Stub(EngineDiag_Init_Callback);
     DashDiag_GetChData_Stub(DashDiag_GetChData_Callback);
 
     Dis_Init();
@@ -200,10 +211,12 @@ void test_BtAudioPage_ReachableAndRendersMetadata(void)
     TEST_ASSERT_EQUAL_UINT32(1u, clearCnt);
     TEST_ASSERT_EQUAL_UINT32(0u, printCnt);
 
-    /* Step 2: header */
+    /* Step 2: play glyph (small font dec 105 = 0x69, raw mode) */
     Dis_StepDisplay();
     TEST_ASSERT_EQUAL_UINT32(1u, printCnt);
-    TEST_ASSERT_EQUAL_STRING("BT Play", printed[0].string);
+    TEST_ASSERT_EQUAL(DASHAPP_ADD_RAW, printed[0].mode);
+    TEST_ASSERT_EQUAL_UINT8(1u, printed[0].len);
+    TEST_ASSERT_EQUAL_HEX8(0x69u, (uint8_t)printed[0].string[0]);
     TEST_ASSERT_EQUAL_UINT8(DASHAPP_FONT_S, printed[0].ft);
 
     /* Step 3: title truncated to 13 chars */
@@ -248,9 +261,20 @@ void test_BtAudioPage_RedrawsOnMetadataRevisionChange(void)
     TEST_ASSERT_EQUAL_UINT32(2u, clearCnt);
 
     Dis_StepDisplay();
-    TEST_ASSERT_EQUAL_STRING("BT Pause", printed[3].string);
+    TEST_ASSERT_EQUAL(DASHAPP_ADD_RAW, printed[3].mode);
+    TEST_ASSERT_EQUAL_UINT8(1u, printed[3].len);
+    TEST_ASSERT_EQUAL_HEX8(0x13u, (uint8_t)printed[3].string[0]);
     Dis_StepDisplay();
     TEST_ASSERT_EQUAL_STRING("Track Two", printed[4].string);
+
+    /* Stopped playback uses 0x1D audio glyph */
+    mockMeta.playback = BT_APP_PLAYBACK_STOPPED;
+    mockMeta.revision = 3u;
+    Dis_StepDisplay(); /* clear */
+    Dis_StepDisplay(); /* 0x1D */
+    TEST_ASSERT_EQUAL(DASHAPP_ADD_RAW, printed[5].mode);
+    TEST_ASSERT_EQUAL_UINT8(1u, printed[5].len);
+    TEST_ASSERT_EQUAL_HEX8(0x1Du, (uint8_t)printed[5].string[0]);
 }
 
 void test_BtAudioPage_DisconnectRecoversAndClearsScreen(void)
@@ -264,16 +288,24 @@ void test_BtAudioPage_DisconnectRecoversAndClearsScreen(void)
     Dis_StepDisplay(); /* clear + mark wasBtAudioActive = 1 */
     Dis_StepDisplay(); /* header */
     TEST_ASSERT_EQUAL_UINT32(1u, clearCnt);
+    TEST_ASSERT_EQUAL_UINT32(1u, printCnt);
 
     /* Phone disconnects while viewing BT Audio page */
     mockMeta.connected = false;
     mockMeta.hasMetadata = false;
 
-    /* Recovers forward to next enabled page (Nav Routing = 2) */
+    /* Recovers back to the last enabled page before BT Audio (Status = 0) and clears screen */
     Dis_StepDisplay();
-    TEST_ASSERT_EQUAL_UINT8(2u, actualPage);
+    TEST_ASSERT_EQUAL_UINT8(0u, actualPage);
+    TEST_ASSERT_EQUAL_UINT32(2u, clearCnt);
+    TEST_ASSERT_EQUAL_UINT32(1u, printCnt);
 
-    /* Navigating back to Status (page 0) from BT Audio clears screen cleanly */
+    /* Next step draws Status label cleanly */
+    Dis_StepDisplay();
+    TEST_ASSERT_EQUAL_UINT32(2u, printCnt);
+    TEST_ASSERT_EQUAL_STRING("IAT:", printed[1].string);
+
+    /* Manual navigation back to Status (page 0) from BT Audio also clears screen cleanly */
     mockMeta.connected = true;
     mockMeta.hasMetadata = true;
     actualPage = DIS_BT_AUDIO_PAGE_IDX;
@@ -309,4 +341,38 @@ void test_SanitizeText_TransliteratesUtf8AndStripsUnsupported(void)
     len = Dis_SanitizeText(out, 13u, "A{B}|C~D");
     TEST_ASSERT_EQUAL_STRING("A(B)/C-D", out);
     TEST_ASSERT_EQUAL_UINT8(8u, len);
+}
+
+void test_UpWithoutBtOrNav_StaysOnStatusPage(void)
+{
+    mockMeta.connected = false;
+    mockMeta.hasMetadata = false;
+    navStatus = NAVAPP_ERR;
+
+    buttons = STALKBUTTONS_UP;
+    Dis_HandleInput();
+    /* Neither BT Audio nor Nav Routing is ready -> stays on Status (page 0) */
+    TEST_ASSERT_EQUAL_UINT8(0u, actualPage);
+}
+
+void test_LeavingNavRoutingWhenNavErr_RecoversCleanly(void)
+{
+    /* Simulate being on Nav Routing while NavApp drops to NAVAPP_ERR */
+    navStatus = NAVAPP_ERR;
+    navPauseStatus = NAVAPP_ERR;
+    actualPage = DIS_NAV_ROUTING_PAGE_IDX;
+    isRoutingActive = 1u;
+    wasRoutingActive = 1u;
+
+    /* Dis_StepDisplay detects Nav not ready, recovers to page 0, clears routing */
+    Dis_StepDisplay();
+    TEST_ASSERT_EQUAL_UINT8(0u, actualPage);
+    TEST_ASSERT_EQUAL_UINT8(0u, isRoutingActive);
+    TEST_ASSERT_EQUAL_UINT8(0u, wasRoutingActive);
+    TEST_ASSERT_EQUAL_UINT32(1u, clearCnt);
+
+    /* Next step draws Status page cleanly */
+    Dis_StepDisplay();
+    TEST_ASSERT_EQUAL_UINT32(1u, printCnt);
+    TEST_ASSERT_EQUAL_STRING("IAT:", printed[0].string);
 }

@@ -227,7 +227,7 @@ DashApp_ReturnType DashApp_Print(const DashApp_ContentType * const content)
                 dspContent.string[tmp] = content->string[tmp];
             }
 
-            if (dspContent.mode == DASHAPP_ADD)
+            if ((dspContent.mode == DASHAPP_ADD) || (dspContent.mode == DASHAPP_ADD_RAW))
             {
                 appState = DASHAPP_WRITE;
             }
@@ -454,7 +454,14 @@ static void DashApp_Write(void)
         msg[4] = dspContent.posY;
         for (i = 0u; i < contentLen; i++)
         {
-            msg[5u + i] = (uint8_t)DashApp_FixASCII(dspContent.string[i]);
+            if (DASHAPP_ADD_RAW == dspContent.mode)
+            {
+                msg[5u + i] = (uint8_t)dspContent.string[i];
+            }
+            else
+            {
+                msg[5u + i] = (uint8_t)DashApp_FixASCII(dspContent.string[i]);
+            }
         }
     }
     DASHAPP_UNLOCK();

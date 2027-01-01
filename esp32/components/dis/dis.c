@@ -16,6 +16,9 @@ typedef enum
 #define DIS_BT_AUDIO_PAGE_IDX      (DIS_CFG_PAGE_COUNT)
 #define DIS_BT_AUDIO_ROW_COUNT     (4u)
 #define DIS_BT_AUDIO_MAX_LINE_LEN  (13u)
+#define DIS_BT_GLYPH_PLAY          (0x69u) /* Small font dec 105: play triangle */
+#define DIS_BT_GLYPH_PAUSE         (0x13u) /* Small font 0x13: pause bars */
+#define DIS_BT_GLYPH_AUDIO         (0x1Du) /* Small font 0x1D: audio/BT symbol */
 #endif
 
 #if (0 != DIS_CFG_NAV_ROUTING)
@@ -52,6 +55,9 @@ static Diag_ReturnType Dis_GetDiagData(const DisDiagRefType * const ref);
 static bool Dis_PageEnabled(const uint8_t pageIdx);
 static void Dis_Navigate(const int8_t direction);
 static void Dis_RecoverPage(void);
+#if (0 != DIS_CFG_BT_AUDIO_PAGE) || (0 != DIS_CFG_NAV_ROUTING)
+static void Dis_RecoverPrevPage(const uint8_t fromPage);
+#endif
 static uint8_t Dis_StepPage(const uint8_t page, const int8_t direction, const uint8_t total);
 static uint8_t Dis_TotalPages(void);
 #if (0 != DIS_CFG_BT_AUDIO_PAGE)
@@ -143,36 +149,46 @@ void Dis_StepDisplay(void)
         #if (0 != DIS_CFG_NAV_ROUTING)
         if (DIS_NAV_ROUTING_PAGE_IDX == actualPage)
         {
-            #if (0 != DIS_CFG_BT_AUDIO_PAGE)
-            wasBtAudioActive = 0u;
-            btHasDrawn = 0u;
-            #endif
-            if (0u == isRoutingActive)
+            if (Dis_PageEnabled(actualPage))
             {
-                if (DASHAPP_OK == DashApp_ClearScreen())
+                #if (0 != DIS_CFG_BT_AUDIO_PAGE)
+                wasBtAudioActive = 0u;
+                btHasDrawn = 0u;
+                #endif
+                if (0u == isRoutingActive)
                 {
-                    isRoutingActive = 1u;
+                    if (DASHAPP_OK == DashApp_ClearScreen())
+                    {
+                        isRoutingActive = 1u;
+                    }
                 }
+                else if (wasRoutingActive != isRoutingActive)
+                {
+                    (void)NavApp_Continue();
+                    wasRoutingActive = isRoutingActive;
+                }
+                else
+                {
+                    /* Routing active and displayed */
+                }
+                return;
             }
-            else if (wasRoutingActive != isRoutingActive)
+            Dis_RecoverPrevPage(DIS_NAV_ROUTING_PAGE_IDX);
+            if (DIS_NAV_ROUTING_PAGE_IDX == actualPage)
             {
-                (void)NavApp_Continue();
-                wasRoutingActive = isRoutingActive;
+                return;
             }
-            else
-            {
-                /* Routing active and displayed */
-            }
-            return;
         }
 
         isRoutingActive = 0u;
         if (wasRoutingActive != isRoutingActive)
         {
-            if (NAVAPP_OK == NavApp_Pause())
+            if ((NAVAPP_OK == NavApp_Pause()) || (NAVAPP_BUSY != NavApp_GetStatus()))
             {
-                (void)DashApp_ClearScreen();
-                wasRoutingActive = isRoutingActive;
+                if (DASHAPP_OK == DashApp_ClearScreen())
+                {
+                    wasRoutingActive = isRoutingActive;
+                }
             }
             return;
         }
@@ -184,12 +200,13 @@ void Dis_StepDisplay(void)
             if (Dis_PageEnabled(actualPage))
             {
                 Dis_HandleBtAudioDisplay();
+                return;
             }
-            else
+            Dis_RecoverPrevPage(DIS_BT_AUDIO_PAGE_IDX);
+            if (actualPage >= DIS_CFG_PAGE_COUNT)
             {
-                Dis_RecoverPage();
+                return;
             }
-            return;
         }
 
         if (0u != wasBtAudioActive)
@@ -220,7 +237,7 @@ void Dis_StepDisplay(void)
         #if (0 != DIS_CFG_NAV_ROUTING)
         if (0u != isRoutingActive)
         {
-            if (NAVAPP_OK == NavApp_Pause())
+            if ((NAVAPP_OK == NavApp_Pause()) || (NAVAPP_BUSY != NavApp_GetStatus()))
             {
                 isRoutingActive = 0u;
                 wasRoutingActive = isRoutingActive;
@@ -283,7 +300,13 @@ static bool Dis_PageEnabled(const uint8_t pageIdx)
         enabled = (NULL == enable) ? true : enable();
     }
     #endif
-    /* The routing page (last virtual page) is always enabled */
+    #if (0 != DIS_CFG_NAV_ROUTING)
+    else if (DIS_NAV_ROUTING_PAGE_IDX == pageIdx)
+    {
+        const DisEnablerFnType enable = DIS_CFG_NAV_ROUTING_ENABLER;
+        enabled = (NULL == enable) ? true : enable();
+    }
+    #endif
 
     return enabled;
 }
@@ -348,6 +371,28 @@ static void Dis_RecoverPage(void)
         actualRow = 0u;
     }
 }
+
+#if (0 != DIS_CFG_BT_AUDIO_PAGE) || (0 != DIS_CFG_NAV_ROUTING)
+static void Dis_RecoverPrevPage(const uint8_t fromPage)
+{
+    uint8_t page = fromPage;
+
+    /* Prefer the last enabled page before the disabled virtual page. */
+    while (page > 0u)
+    {
+        page--;
+        if (Dis_PageEnabled(page))
+        {
+            actualPage = page;
+            actualRow = 0u;
+            dspTask = DIS_TASK_LABELS;
+            return;
+        }
+    }
+
+    Dis_RecoverPage();
+}
+#endif
 
 static void Dis_HandleDisplay(void)
 {
@@ -545,7 +590,7 @@ static void Dis_HandleBtAudioDisplay(void)
 
     if (!BtApp_GetMetadata(&meta))
     {
-        Dis_RecoverPage();
+        Dis_RecoverPrevPage(DIS_BT_AUDIO_PAGE_IDX);
         return;
     }
 
@@ -564,41 +609,45 @@ static void Dis_HandleBtAudioDisplay(void)
 
     while (btDrawRow < DIS_BT_AUDIO_ROW_COUNT)
     {
-        const char *srcText = "";
-        switch (btDrawRow)
-        {
-            case 0u:
-                if (BT_APP_PLAYBACK_PLAYING == btMetaCache.playback)
-                {
-                    srcText = "BT Play";
-                }
-                else if (BT_APP_PLAYBACK_PAUSED == btMetaCache.playback)
-                {
-                    srcText = "BT Pause";
-                }
-                else
-                {
-                    srcText = "BT Audio";
-                }
-                break;
-            case 1u:
-                srcText = btMetaCache.title;
-                break;
-            case 2u:
-                srcText = btMetaCache.artist;
-                break;
-            case 3u:
-                srcText = btMetaCache.album;
-                break;
-            default:
-                break;
-        }
-
-        dspBuffer.mode = DASHAPP_ADD;
         dspBuffer.ft = DASHAPP_FONT_S;
         dspBuffer.posX = 1u;
         dspBuffer.posY = btRowPosY[btDrawRow];
-        dspBuffer.len = Dis_SanitizeText(dspBuffer.string, DIS_BT_AUDIO_MAX_LINE_LEN, srcText);
+
+        if (0u == btDrawRow)
+        {
+            uint8_t glyph = DIS_BT_GLYPH_AUDIO;
+            if (BT_APP_PLAYBACK_PLAYING == btMetaCache.playback)
+            {
+                glyph = DIS_BT_GLYPH_PLAY;
+            }
+            else if (BT_APP_PLAYBACK_PAUSED == btMetaCache.playback)
+            {
+                glyph = DIS_BT_GLYPH_PAUSE;
+            }
+            /* Send raw VAG ROM glyph code so DashApp_FixASCII does not remap 0x69 ('i'). */
+            dspBuffer.mode = DASHAPP_ADD_RAW;
+            dspBuffer.string[0] = (char)glyph;
+            dspBuffer.string[1] = '\0';
+            dspBuffer.len = 1u;
+        }
+        else
+        {
+            const char *srcText = "";
+            if (1u == btDrawRow)
+            {
+                srcText = btMetaCache.title;
+            }
+            else if (2u == btDrawRow)
+            {
+                srcText = btMetaCache.artist;
+            }
+            else
+            {
+                srcText = btMetaCache.album;
+            }
+            dspBuffer.mode = DASHAPP_ADD;
+            dspBuffer.len = Dis_SanitizeText(dspBuffer.string, DIS_BT_AUDIO_MAX_LINE_LEN, srcText);
+        }
 
         if (0u == dspBuffer.len)
         {

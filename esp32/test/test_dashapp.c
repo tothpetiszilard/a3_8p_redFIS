@@ -88,3 +88,50 @@ void test_DashApp_GetStatus(void)
     }
 }
 
+static uint8_t capturedTpBuf[20];
+static uint16_t capturedTpLen = 0u;
+
+static VwTp_ReturnType VwTp_Send_CaptureCb(uint8_t ch, uint8_t *dataPtr, uint16_t len, int cmock_num_calls)
+{
+    (void)ch;
+    (void)cmock_num_calls;
+    capturedTpLen = len;
+    for (uint16_t i = 0u; (i < len) && (i < sizeof(capturedTpBuf)); i++)
+    {
+        capturedTpBuf[i] = dataPtr[i];
+    }
+    return VWTP_OK;
+}
+
+void test_DashApp_AddRawBypassesFixASCII(void)
+{
+    DashApp_ContentType rawContent = {
+        .posX = 1u,
+        .posY = 3u,
+        .len = 3u,
+        .string = { (char)0x69, (char)0x13, (char)0x1D },
+        .ft = DASHAPP_FONT_S,
+        .mode = DASHAPP_ADD_RAW,
+    };
+
+    VwTp_Send_Stub(VwTp_Send_CaptureCb);
+    appState = DASHAPP_READY;
+    waitForAck = 0u;
+
+    TEST_ASSERT_EQUAL(DASHAPP_OK, DashApp_Print(&rawContent));
+    TEST_ASSERT_EQUAL(DASHAPP_WRITE, appState);
+
+    DashApp_Write();
+    TEST_ASSERT_EQUAL_UINT16(8u, capturedTpLen);
+    TEST_ASSERT_EQUAL_HEX8(0x69u, capturedTpBuf[5]);
+    TEST_ASSERT_EQUAL_HEX8(0x13u, capturedTpBuf[6]);
+    TEST_ASSERT_EQUAL_HEX8(0x1Du, capturedTpBuf[7]);
+
+    /* Verify normal DASHAPP_ADD still maps 'i' (0x69) -> 0x09 */
+    rawContent.mode = DASHAPP_ADD;
+    appState = DASHAPP_READY;
+    TEST_ASSERT_EQUAL(DASHAPP_OK, DashApp_Print(&rawContent));
+    DashApp_Write();
+    TEST_ASSERT_EQUAL_HEX8(0x09u, capturedTpBuf[5]);
+}
+
