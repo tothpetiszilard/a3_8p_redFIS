@@ -18,12 +18,12 @@ void StalkButtons_Receive(uint8_t buttons)
             // UP was pressed and now released
             (void)__atomic_fetch_or(&events, STALKBUTTONS_UP, __ATOMIC_RELEASE);
         }
-        else if ((0 != (lastButtons & 0x10u)) && (0 == (buttons & 0x10u)))
+        if ((0 != (lastButtons & 0x10u)) && (0 == (buttons & 0x10u)))
         {
             // DOWN was pressed and now released
             (void)__atomic_fetch_or(&events, STALKBUTTONS_DOWN, __ATOMIC_RELEASE);
         }
-        else if ((0 != (lastButtons & 0x40u)) && (0 == (buttons & 0x40u)))
+        if ((0 != (lastButtons & 0x40u)) && (0 == (buttons & 0x40u)))
         {
             // RESET/OK was pressed and now released
             (void)__atomic_fetch_or(&events, STALKBUTTONS_RESET, __ATOMIC_RELEASE);

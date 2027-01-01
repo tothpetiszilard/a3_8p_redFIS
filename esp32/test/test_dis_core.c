@@ -529,3 +529,24 @@ void test_Cyclic_RunsInputAndDisplay(void)
     TEST_ASSERT_EQUAL_UINT8(1u, actualPage);
     TEST_ASSERT_EQUAL_STRING("B0", lastPrint.string);
 }
+
+void test_DecodeFrame_Case5_NoLeadingOrExtraSpace(void)
+{
+    char buf[16];
+    uint8_t frameZero[3] = {5u, 10u, 100u};
+    uint8_t framePos[3]  = {5u, 10u, 190u};
+    uint8_t frameNeg[3]  = {5u, 10u, 95u};
+    uint8_t frameHigh[3] = {5u, 10u, 200u};
+
+    TEST_ASSERT_EQUAL_UINT8(3u, Dis_DecodeFrame(buf, frameZero));
+    TEST_ASSERT_EQUAL_STRING("0 C", buf);
+
+    TEST_ASSERT_EQUAL_UINT8(4u, Dis_DecodeFrame(buf, framePos));
+    TEST_ASSERT_EQUAL_STRING("90 C", buf);
+
+    TEST_ASSERT_EQUAL_UINT8(4u, Dis_DecodeFrame(buf, frameNeg));
+    TEST_ASSERT_EQUAL_STRING("-5 C", buf);
+
+    TEST_ASSERT_EQUAL_UINT8(5u, Dis_DecodeFrame(buf, frameHigh));
+    TEST_ASSERT_EQUAL_STRING("100 C", buf);
+}
