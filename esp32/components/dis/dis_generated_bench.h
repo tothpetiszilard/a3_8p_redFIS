@@ -26,7 +26,7 @@ static const DisRowType disRows0[] =
         .value =
         {
             .mode = DASHAPP_ADD,
-            .posX = 36u,
+            .posX = 38u,
             .posY = 11u,
             .string = "%- 3d C",
             .len = 4u,
@@ -52,7 +52,7 @@ static const DisRowType disRows0[] =
         .value =
         {
             .mode = DASHAPP_ADD,
-            .posX = 36u,
+            .posX = 38u,
             .posY = 21u,
             .string = "%- 3d C",
             .len = 4u,
@@ -78,7 +78,7 @@ static const DisRowType disRows0[] =
         .value =
         {
             .mode = DASHAPP_ADD,
-            .posX = 36u,
+            .posX = 38u,
             .posY = 31u,
             .string = "%- 3d C",
             .len = 4u,
