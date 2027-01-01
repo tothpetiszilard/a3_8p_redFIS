@@ -30,4 +30,18 @@ menu "Driver Information System Configuration"
             of a special page that is only reachable while the RNS-E (custom firmware)
             is connected. Custom enablers may also be provided by the application and
             referenced by name from the generated page table.
+
+    config DIS_BT_AUDIO_PAGE
+        bool "Enable Bluetooth Audio metadata DIS page"
+        default "y"
+        help
+            Adds a DIS page displaying Bluetooth AVRCP track metadata (playback state,
+            title, artist, album) when metadata is available, gated by DisEnabler_BtAudioReady().
+
+    config DIS_ENABLER_BT_AUDIO
+        bool "Compile the Bluetooth Audio metadata page enabler"
+        default "y"
+        help
+            Compiles DisEnabler_BtAudioReady(), returning true while Classic Bluetooth
+            AVRCP metadata is available from the connected audio source.
 endmenu # "DIS Configuration"

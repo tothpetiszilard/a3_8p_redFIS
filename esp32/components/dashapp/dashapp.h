@@ -20,7 +20,8 @@ typedef enum
 typedef enum
 {
     DASHAPP_ADD = 0,
-    DASHAPP_CLEAN
+    DASHAPP_CLEAN,
+    DASHAPP_ADD_RAW
 } DashApp_ModeType;
 
 typedef struct

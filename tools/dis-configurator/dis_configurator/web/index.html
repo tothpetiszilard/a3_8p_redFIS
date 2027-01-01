@@ -454,7 +454,24 @@ function targetNote(name) {
 }
 
 function fetchDefault(name) {
-  return fetch("/api/default?config=" + name).then(r => r.json());
+  return fetch("/api/default?config=" + name).then(r => r.json()).then(doc => normalizeDiagSrc(doc));
+}
+
+/* Dis_Init() inits exactly one diag source per configuration (bench:
+ * DashDiag_Init() only, normal: EngineDiag_Init() only), so a project loaded
+ * under a config must not carry rows of the other source. Remap such rows to
+ * the config's source and drop channels the config does not know; numeric
+ * custom channels survive. */
+function normalizeDiagSrc(doc) {
+  const src = CONFIGS[configName].src;
+  (doc.pages || []).forEach(page => (page.rows || []).forEach(row => {
+    const diag = row.diag;
+    if (!diag || diag.src === src) return;
+    diag.src = src;
+    const ch = String(diag.ch == null ? "" : diag.ch);
+    if (!CH[src].includes(ch) && !/^\d+$/.test(ch)) diag.ch = CH[src][0];
+  }));
+  return doc;
 }
 
 function newRow() {
@@ -608,7 +625,7 @@ function renderEditor() {
       renderAll();
     });
     field(grid, "diag src", srcSel);
-    const chOptions = CH[row.diag.src].concat(["__custom__"]);
+    const chOptions = CH[cfgSrc].concat(["__custom__"]);
     const chSel = selectInput(chOptions, row.diag.ch, v => {
       if (v === "__custom__") { row.diag.ch = ""; }
       else { row.diag.ch = v; }
@@ -616,7 +633,7 @@ function renderEditor() {
       renderAll();
     });
     field(grid, "diag ch", chSel);
-    if (row.diag.ch && !CH[row.diag.src].includes(row.diag.ch)) {
+    if (row.diag.ch && !CH[cfgSrc].includes(row.diag.ch)) {
       const customCh = textInput(row.diag.ch, v => { row.diag.ch = v; refresh(); });
       customCh.placeholder = "channel number";
       field(grid, "custom ch", customCh);
@@ -843,6 +860,7 @@ function loadStored() {
     const raw = localStorage.getItem(storageKey());
     if (raw) {
       state = JSON.parse(raw);
+      normalizeDiagSrc(state);
       state.benchMode = CONFIGS[configName].benchMode;
       state.target = targetNote(configName);
       return true;
@@ -971,6 +989,7 @@ fileInput.addEventListener("change", () => {
     configName = doc.benchMode ? "bench" : "normal";
     document.getElementById("configSel").value = configName;
     state = doc;
+    normalizeDiagSrc(state);
     state.benchMode = CONFIGS[configName].benchMode;
     state.target = targetNote(configName);
     selected = 0;

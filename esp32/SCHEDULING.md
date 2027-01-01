@@ -10,7 +10,7 @@ The ESP32's two Xtensa cores are strictly partitioned by workload domain so real
 
 | Core | Role | Residents |
 |---|---|---|
-| **Core 0 (`PRO_CPU`)** | Wireless & Audio (reserved) | Future Classic Bluetooth (A2DP / AVRCP / HFP audio processing), Wi-Fi, LwIP, ESP-IDF `esp_timer` task, boot-only `app_main()` (deletes itself after spawning Core 1). **Zero RedFIS application tasks and zero CAN interrupts run on Core 0.** |
+| **Core 0 (`PRO_CPU`)** | Classic Bluetooth Audio & I2S DAC | Classic BT BR/EDR controller (`CONFIG_BTDM_CTRL_PINNED_TO_CORE_0`), Bluedroid host (`CONFIG_BT_BLUEDROID_PINNED_TO_CORE_0`), `BtAppTask`, `BtI2STask` + I2S0 DMA ISR (PCM5102A DAC), ESP-IDF `esp_timer` task, boot-only `app_main()` (deletes itself after initializing BT on Core 0 and spawning Core 1). **Zero RedFIS CAN/Diag/DIS tasks and zero CAN interrupts run on Core 0.** |
 | **Core 1 (`APP_CPU`)** | Real-Time CAN, Diagnostics & FIS Display | TWAI hardware ISR + 3 deterministic RedFIS FreeRTOS tasks (`CanTp`, `Diag`, `App`). |
 
 FreeRTOS runs at **`CONFIG_FREERTOS_HZ = 1000`** (`1 ms` tick period), providing 1 ms deterministic timing resolution for VW TP2.0 inter-frame spacing (`T3`), timeouts (`T1`), and periodic task slots.
@@ -57,7 +57,7 @@ All RedFIS OS tasks are created and configured centrally in [`main/main.c`](./ma
 ## 4. Deterministic Scheduling Mechanics
 
 ### 4.1 Startup Sequence (Zero Arbitrary Sleep Delays)
-1. `app_main()` runs on Core 0, logs the wakeup cause, spawns `CanTp_Task` on Core 1, and deletes itself (`vTaskDelete(NULL)`).
+1. `app_main()` runs on Core 0, logs the wakeup cause, initializes Classic BT A2DP Sink/AVRCP and PCM5102A DAC pins (`BtApp_Init()` on Core 0), spawns `CanTp_Task` on Core 1, and deletes itself (`vTaskDelete(NULL)`).
 2. `CanTp_Task` (Core 1) initializes all subsystems in strict dependency order before enabling CAN interrupts:
    1. `VwTp_Init()` — initializes channels and loads static RX IDs into the ISR filter.
    2. `DashApp_Init()`, `NavApp_Init()` (when `CONFIG_VWTP_NAV_ROUTING` is enabled).
@@ -158,9 +158,17 @@ When RNS-E sends a display PDU on channel 2 (`0x6C2`), `VwTp_ProcessEvents()` de
 
 ---
 
-## 8. Adding Future Core 0 Bluetooth Audio / Wi-Fi
+## 8. Core 0 Classic Bluetooth Audio (A2DP Sink / AVRCP) & PCM5102A I2S Architecture
 
-When adding Classic Bluetooth (A2DP/AVRCP/HFP) or Wi-Fi later:
-1. Initialize the BT/Wi-Fi stack from `app_main()` on **Core 0** (`CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y`) and pin BT controller/Bluedroid/I2S tasks to **Core 0**.
-2. Pass track metadata or AVRCP button commands across cores using a **non-blocking FreeRTOS queue or double-buffered struct protected by a `portMUX_TYPE` spinlock**—never call `VwTp_Send()` or `DashApp_Print()` directly from high-priority audio callbacks.
-3. Let Core 1's `App_Task` consume updated BT metadata on its deterministic 50 ms / 300 ms display slots so Core 0 audio pipelines and Core 1 CAN scheduling remain completely decoupled.
+Classic Bluetooth audio ([`components/bt_app/`](./components/bt_app/)) runs strictly on **Core 0** so audio decoding, I2S DMA interrupts, and Bluetooth controller events never contend with Core 1 CAN/VWTP/DIS timing:
+
+| Task / ISR | Core | Priority | Stack | Responsibilities |
+|---|---:|---:|---:|---|
+| BT Controller & Bluedroid (`BTU`/`BTC`) | 0 | 19–23 | IDF | Classic BT BR/EDR only (`CONFIG_BTDM_CTRL_MODE_BR_EDR_ONLY=y`, BLE controller DRAM released via `esp_bt_controller_mem_release(ESP_BT_MODE_BLE)`). |
+| **`BtI2STask`** + I2S0 DMA ISR | 0 | **22** (`configMAX_PRIORITIES - 3`) | 3072 B | Drains 32 KB byte ringbuffer (20 KB prefetch watermark) to PCM5102A via I2S0 Philips standard 16-bit master mode (`BCK=IO27`, `LRCK=IO26`, `DOUT=IO25`, `SCK=IO22` held LOW for internal PLL, `XSMT=IO13` soft-mute). I2S channel allocation asserts `xPortGetCoreID() == 0` so the DMA ISR binds strictly to Core 0. |
+| **`BtAppTask`** | 0 | **10** | 4096 B | Serializes GAP/A2DP/AVRCP control events (AVRCP CT + TG initialized before A2DP Sink), reconfigures I2S sample rate/channels, controls `XSMT` mute/unmute, and updates shared track metadata. |
+
+### Cross-Core Metadata Bridge & Deep Sleep Handshake
+1. **Core 0 → Core 1 Metadata Bridge**: AVRCP metadata (`title`, `artist`, `album`, `playback` state, monotonic `revision`, `connected`, `hasMetadata`) is stored in `BtApp_MetadataType` guarded by a short SMP-safe `portMUX_TYPE` spinlock (`BtApp_IsMetadataAvailable()` / `BtApp_GetMetadata()`). Core 0 never calls `VwTp_Send()` or `DashApp_Print()`.
+2. **DIS Integration**: Core 1's `App_Task` checks `DisEnabler_BtAudioReady()` (wrapping `BtApp_IsMetadataAvailable()`) during its 50 ms input and 300 ms display slots. The BT Audio DIS page appears automatically once AVRCP metadata is available, redraws only when `revision` changes, and cleanly clears/recovers if BT disconnects.
+3. **Deep Sleep Shutdown**: On ignition-off timeout (`CAN_EVT_SHUTDOWN`), after `Can_DeInit()`, `BtApp_PrepareDeepSleep()` immediately mutes `XSMT` (`IO13 = 0`) and instructs `BtAppTask` on Core 0 to close I2S and disable Bluedroid/BT controller (bounded 500 ms wait) before `SysStates_EnterDeepSleep()`.

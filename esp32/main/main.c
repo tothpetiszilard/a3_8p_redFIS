@@ -5,6 +5,7 @@
 #include "freertos/task.h"
 #include "esp_sleep.h"
 #include "sdkconfig.h"
+#include "bt_app.h"
 #include "canWrapper.h"
 #include "vwtp.h"
 #include "vwtp_cfg.h"
@@ -173,8 +174,9 @@ static void CanTp_Task(void *pvParameters)
 
         if (0u != (events & CAN_EVT_SHUTDOWN))
         {
-            /* Both Diag and App are suspended; safe to tear down TWAI on Core 1 and sleep */
+            /* Both Diag and App are suspended; safe to tear down TWAI, mute/stop BT, and sleep */
             Can_DeInit();
+            BtApp_PrepareDeepSleep();
             SysStates_EnterDeepSleep();
         }
 
@@ -224,7 +226,10 @@ void app_main(void)
         printf("Wakeup was not caused by deep sleep: 0x%lx\n", wakeupReason);
     }
 
-    /* Launch Core 1 real-time CAN/TP/Diag/App subsystem; Core 0 stays free for BT/Wi-Fi */
+    /* Initialize Classic BT A2DP Sink/AVRCP & PCM5102A DAC strictly on Core 0 */
+    BtApp_Init();
+
+    /* Launch Core 1 real-time CAN/TP/Diag/App subsystem; Core 0 handles BT/I2S audio */
     BaseType_t canTpCreated = xTaskCreatePinnedToCore(
         CanTp_Task, "CanTp", REDFIS_CANTP_TASK_STACK, NULL, REDFIS_CANTP_TASK_PRIO, &canTpTaskHdl, REDFIS_CORE_ID);
     configASSERT(pdPASS == canTpCreated);

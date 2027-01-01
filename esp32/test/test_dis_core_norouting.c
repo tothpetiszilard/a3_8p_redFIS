@@ -8,6 +8,7 @@
 #include <string.h>
 
 #define DIS_CFG_NAV_ROUTING (0)
+#define DIS_CFG_BT_AUDIO_PAGE (0)
 
 #include "mock_dashapp.h"
 #include "mock_stalkButtons.h"

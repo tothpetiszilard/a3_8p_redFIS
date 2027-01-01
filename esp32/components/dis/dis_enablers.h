@@ -22,4 +22,9 @@ extern bool DisEnabler_Always(void);
 extern bool DisEnabler_NavReady(void);
 #endif
 
+/* Classic Bluetooth A2DP/AVRCP metadata is currently available */
+#if defined(CONFIG_DIS_ENABLER_BT_AUDIO) && (1 == CONFIG_DIS_ENABLER_BT_AUDIO)
+extern bool DisEnabler_BtAudioReady(void);
+#endif
+
 #endif //DIS_ENABLERS_H_

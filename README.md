@@ -8,8 +8,9 @@ The goal is to implement a similiar but simpler open-source alternative to the "
 https://fis-control.de/index_en.html<br>
 https://www.urotuning.com/products/polar-fis-advanced-multi-function-display-pf-04?variant=8384889323575
 
-<b> Picture about the current status:</b><br>
+<b> Pictures about the current status:</b><br>
 <img src="https://github.com/tothpetiszilard/a3_8p_redFIS/blob/main/media/alive.png" alt="picture">
+<img src="https://github.com/tothpetiszilard/a3_8p_redFIS/blob/main/media/bt_page.jpg" alt="bt-audio-picture">
 
 ## Connections description
 https://github.com/tothpetiszilard/a3_8p_redFIS/blob/main/connection.md
