@@ -52,6 +52,19 @@
   #define DIS_CFG_RESET_EXIT_ENTER (0)
  #endif //CONFIG_DIS_STALKBUTTON_RESET_EXIT_ENTER
 #endif //DIS_CFG_RESET_EXIT_ENTER
+#ifndef DIS_CFG_BT_AUDIO_PAGE
+ #if defined(CONFIG_DIS_BT_AUDIO_PAGE) && (0 != CONFIG_DIS_BT_AUDIO_PAGE)
+  #define DIS_CFG_BT_AUDIO_PAGE (1)
+ #else
+  #define DIS_CFG_BT_AUDIO_PAGE (0)
+ #endif //CONFIG_DIS_BT_AUDIO_PAGE
+#endif //DIS_CFG_BT_AUDIO_PAGE
+#if (0 != DIS_CFG_BT_AUDIO_PAGE)
+#include "bt_app.h"
+#ifndef DIS_CFG_BT_AUDIO_ENABLER
+#define DIS_CFG_BT_AUDIO_ENABLER DisEnabler_BtAudioReady
+#endif //DIS_CFG_BT_AUDIO_ENABLER
+#endif //DIS_CFG_BT_AUDIO_PAGE
 
 /* Diagnostic source feeding a row's value */
 typedef enum

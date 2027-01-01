@@ -10,6 +10,7 @@
 
 #define DIS_CFG_NAV_WRAP (1)
 #define DIS_CFG_RESET_EXIT_ENTER (1)
+#define DIS_CFG_BT_AUDIO_PAGE (0)
 
 #include "mock_dashapp.h"
 #include "mock_stalkButtons.h"

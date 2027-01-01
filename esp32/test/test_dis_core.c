@@ -20,6 +20,7 @@
 #include "mock_enginediag.h"
 #include "mock_dashdiag.h"
 
+#define DIS_CFG_BT_AUDIO_PAGE (0)
 #define DIS_CFG_PAGE_TABLE disTestPages
 
 #include "dis_cfg.h"
